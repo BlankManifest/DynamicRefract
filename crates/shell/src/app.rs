@@ -405,6 +405,11 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        if file("stash.json").exists() {
+            // Nobody should have to copy something first for the old list to be encrypted.
+            a.unsaved.stash = true;
+            a.after(Tick::Save, 2000);
+        }
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Work, Tick::Look] {
             a.at(t, now);

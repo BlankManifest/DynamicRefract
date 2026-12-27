@@ -75,11 +75,14 @@ fn snap(win: isize) -> Rc<Snap> {
 
 // Numbers for places: the surface, whether it is the scrolled part, and which one in it.
 const GROUP: usize = 0x7ffff;
+const BUBBLES: usize = 64;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
         Slot::Sheet => 2,
         Slot::Pop => 3,
+        // They are in no list. With the number of another surface, whoever goes through all of them would never come to an end.
+        Slot::Bar(Island::Bubble(k)) => BUBBLES + k as usize,
         Slot::Bar(i) => 4 + Island::ALL.iter().position(|x| *x == i).unwrap_or(0),
     }
 }
@@ -95,6 +98,7 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         1 => Slot::Menu,
         2 => Slot::Sheet,
         3 => Slot::Pop,
+        n @ BUBBLES.. => Slot::Bar(Island::Bubble((n - BUBBLES) as u8)),
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
     let n = id & 0x3ffff;
@@ -458,6 +462,20 @@ impl IValueProvider_Impl for Item_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_surface_has_a_number_of_its_own() {
+        let bar = Island::ALL.iter().copied().chain((0..4).map(Island::Bubble)).map(Slot::Bar);
+        let all: Vec<Slot> = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(bar).collect();
+        let mut seen: Vec<usize> = all.iter().map(|s| surface_no(*s)).collect();
+        for s in &all {
+            for p in [Place::Chrome(3), Place::Body(7)] {
+                assert!(decode(encode(*s, p)) == Some((*s, p)));
+            }
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), all.len());
+    }
     #[test]
     fn numbers_lead_back_to_places() {
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
