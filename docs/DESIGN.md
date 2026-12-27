@@ -220,6 +220,9 @@ database of 1.2 GB), because T3 Code replaces the file when it tidies up, and on
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
 understand is the same as none.
 
+Those of Claude Code come from the records it writes for each session, also when it runs inside the Claude app. Sessions that T3 Code started are
+left out, as T3 Code tells of them itself. From both we take the kind of each step and the name of its file or command, never what was said.
+
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. That there is one shows in the size and
 the time of that file and its write-ahead log: asking Windows for the list takes several calls into another process for every notification in it, which with
@@ -303,3 +306,17 @@ format that Apple does not document; `core/buds.rs` reads it, after the work of 
 [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (GPL-3.0). We listen only while such a pair is connected, and Windows
 passes on only messages of this kind. Those of strangers are told apart by model, loudness and levels. Pausing the music is left to
 AirPodsDesktop while it is running.
+
+## Several things at once
+
+`core/live.rs` decides who is where. Up to four activities are shown: two in the pill, the others as bubbles beside it. One that waits for the user comes
+first, then the one the user has clicked, then the rest by rank. An activity that has nothing to tell is always a bubble, so it can never push
+something readable out of the pill. What passes by, a message, a code or the volume, has the pill to itself for a few seconds.
+
+An activity grows where it is: `overlay::panel_owner` asks for its place each time, so a bubble turns into its panel just as the pill does.
+
+## Spotify
+
+Windows tells title, album, shuffle and repeat of any player, but not the playlist or whether a song is liked. For these `platform/spotify.rs` signs in at
+Spotify with an app of the user's own (authorization code with PKCE, so there is no secret), and listens on `127.0.0.1:43110` only while the browser
+is open for it. The token that lasts is sealed with DPAPI in `spotify.bin`. Spotify is asked when the song changes or the player opens, never on a clock.

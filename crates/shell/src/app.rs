@@ -2188,7 +2188,9 @@ impl App {
     /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
     fn agents(&mut self, now: Option<Vec<Agent>>) {
         let was = std::mem::replace(&mut self.st.agents, now);
-        self.dirty |= topic::APPS | topic::PILL;
+        // A step more concerns the pill alone; the icons only show who waits.
+        let waits = |all: &Option<Vec<Agent>>| all.iter().flatten().filter(|a| a.phase.waits()).count();
+        self.dirty |= if waits(&was) == waits(&self.st.agents) { topic::PILL } else { topic::APPS | topic::PILL };
         // What it was showing is over.
         let over = matches!(self.panel(), Some(What::Agent(id)) if self.st.agent(id).is_none_or(|a| a.phase != Phase::Working && !a.phase.waits()));
         if over {
