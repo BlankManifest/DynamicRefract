@@ -106,6 +106,26 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Start
         }
         "code" => What::Code,
+        "player" => What::Player,
+        "note" => {
+            st.notes[0].body =
+                "Are we still on for tomorrow? I can bring the prints, and Ania asked whether the small room is free from ten. If not, we could meet downstairs and walk over together.".into();
+            for n in &st.notes[1..] {
+                st.turns.push((n.aumid.clone(), n.title.clone()), n.clone());
+            }
+            st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            What::Note
+        }
+        "heaps" => {
+            for i in 0..3 {
+                let mut n = st.notes[0].clone();
+                (n.id, n.title) = (10 + i, format!("Olek Kowal {i}"));
+                st.notes.push(n);
+            }
+            st.fresh.extend([1, 2, 10]);
+            st.tab = Tab::Notes;
+            What::Home
+        }
         "update" | "updating" | "updated" | "stuck" => {
             st.update = new_version(name != "updated");
             match name {

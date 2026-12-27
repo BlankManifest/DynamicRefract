@@ -11,6 +11,7 @@ use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
+use smooth_core::turns::Turns;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -31,6 +32,10 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// The notification in the pill, all of it.
+    Note,
+    /// The song in the pill, with everything to steer it.
+    Player,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -69,6 +74,8 @@ pub enum Menu {
     /// The languages to choose from.
     Language,
     Stash(u64),
+    /// What one app sends.
+    Notes(String),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
 }
@@ -195,6 +202,12 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    /// The list of notifications.
+    Notes,
+    /// Spread out what one app sent, or put it back on its heap.
+    Spread(String),
+    /// Put away everything one app sent.
+    HeapClear(String),
     CopyCode,
     Day(Date),
     Month,
@@ -281,6 +294,15 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+}
+
+/// On whose heap a notification lies.
+pub fn heap(n: &os::notify::Note) -> &str {
+    if n.aumid.is_empty() {
+        &n.app
+    } else {
+        &n.aumid
+    }
 }
 
 /// What is known about new versions.
@@ -391,6 +413,12 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// Those that come after it, by who sent them and what they are called.
+    pub turns: Turns<(String, String), os::notify::Note>,
+    /// Came since the list was last looked at.
+    pub fresh: HashSet<u32>,
+    /// The apps whose heap of notifications is spread out.
+    pub spread: HashSet<String>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -479,6 +507,9 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            turns: Default::default(),
+            fresh: Default::default(),
+            spread: Default::default(),
             code: None,
             shot: None,
             volume_until: None,
@@ -618,6 +649,15 @@ impl State {
             Pill::Idle
         }
     }
+    /// What the pill grows into when it is pointed at.
+    pub fn grown(&self) -> Option<What> {
+        match self.pill() {
+            Pill::Shot => Some(What::Shot),
+            Pill::Toast if self.toast.as_ref().is_some_and(|t| t.to == To::Sender && !t.note.aumid.is_empty()) => Some(What::Note),
+            Pill::Media => Some(What::Player),
+            _ => None,
+        }
+    }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
@@ -658,6 +698,10 @@ impl State {
     }
     pub fn unread(&self) -> usize {
         self.notes.len()
+    }
+    /// The notifications of each app, the app that wrote last first.
+    pub fn heaps(&self) -> Vec<Vec<&os::notify::Note>> {
+        smooth_core::turns::heaps(self.notes.iter().map(heap)).into_iter().map(|h| h.into_iter().map(|i| &self.notes[i]).collect()).collect()
     }
 }
 

@@ -120,7 +120,7 @@ pub fn draw(ui: &mut Ui) {
             }
         } else {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            ui.out.body = Some((list, list_height(st, on) + extra));
         }
     }
     if h.calendar {
@@ -139,6 +139,16 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
     let idx = smooth_core::tasks::match_app(source, source, &apps)?;
     Some(Act::Launch(st.apps[idx].id.clone()))
+}
+
+pub const PLAYER_SIZE: (f32, f32) = (440.0, 140.0);
+/// The pill while music plays, grown.
+pub fn player(ui: &mut Ui) {
+    let a = ui.p.area();
+    // Under the buttons: everything else leads to the rest of the panel.
+    let s = ui.spot(a, tr("Home"), 28.0, Act::Open(What::Home));
+    s.glow = None;
+    media(ui, a.inset(12.0, 12.0));
 }
 
 fn media(ui: &mut Ui, r: Rect) {
@@ -268,6 +278,18 @@ fn row_height(t: Tab) -> f32 {
         Tab::Notes => 62.0,
     }
 }
+/// Under a heap: how many more there are, and a button that puts all of them away.
+const FOLD: f32 = 30.0;
+fn list_height(st: &State, t: Tab) -> f32 {
+    if t != Tab::Notes {
+        return rows(st, t) as f32 * row_height(t);
+    }
+    let one = |h: &Vec<&smooth_platform::notify::Note>| match h.len() {
+        1 => row_height(t),
+        n => FOLD + row_height(t) * if st.spread.contains(heap(h[0])) { n as f32 } else { 1.0 },
+    };
+    st.heaps().iter().map(one).sum()
+}
 pub fn ago(st: &State, utc: i64) -> String {
     let s = (super::bar::utc(st) - utc).max(0);
     match s {
@@ -333,18 +355,37 @@ pub fn body(ui: &mut Ui) {
             }
         }
         Tab::Notes => {
-            for n in &st.notes {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
-                r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+            for heap_of in st.heaps() {
+                let key = heap(heap_of[0]).to_string();
+                let spread = st.spread.contains(&key);
+                let shown = if spread { heap_of.len() } else { 1 };
+                for n in &heap_of[..shown] {
+                    let mut r = a.cut_top(h);
+                    let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                    ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id)).alt = Act::Open(What::Menu(Menu::Notes(key.clone())));
+                    r.cut_left(8.0);
+                    ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+                    r.cut_left(10.0);
+                    ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                    ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+                    ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+                    let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+                    ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                }
+                if heap_of.len() < 2 {
+                    continue;
+                }
+                let mut r = a.cut_top(FOLD);
+                r.cut_left(52.0);
+                let app = if heap_of[0].app.is_empty() { st.app_name(&st.sender(heap_of[0])) } else { heap_of[0].app.clone() };
+                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, &format!("{app}: {}", tr("Clear everything")), Act::HeapClear(key.clone()));
+                let label = if spread { app.clone() } else { format!("{app}  +{}", heap_of.len() - 1) };
+                let w = (ui.p.measure(&label, 12.0, 600) + 38.0).min(r.w);
+                let mut b = rect(r.x - 10.0, r.y + 1.0, w, 24.0);
+                ui.spot(b, &label, 12.0, Act::Spread(key)).role = Role::Toggle(spread);
+                b.cut_left(10.0);
+                ui.p.icon(if spread { g::UP } else { g::DOWN }, b.cut_right(24.0), 9.0, c.dim);
+                ui.text(&label, b, 12.0, 600, c.dim);
             }
             ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }

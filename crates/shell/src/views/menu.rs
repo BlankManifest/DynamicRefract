@@ -129,6 +129,21 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::Notes(key) => {
+            let name = st.notes.iter().find(|n| heap(n) == key).map_or_else(|| st.app_name(key), |n| if n.app.is_empty() { st.app_name(&st.sender(n)) } else { n.app.clone() });
+            let muted = st.cfg.alerts.muted.contains(key);
+            let k = key.clone();
+            let mute = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| {
+                c.alerts.muted.retain(|x| *x != k);
+                if !muted {
+                    c.alerts.muted.push(k.clone());
+                }
+            }));
+            vec![
+                i(if muted { g::BELL } else { g::MUTE }, &format!("{} {name}", if muted { tr("Unmute") } else { tr("Mute") }), mute),
+                i(g::CLOSE, &format!("{name}: {}", tr("Clear everything")), Act::HeapClear(key.clone())),
+            ]
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

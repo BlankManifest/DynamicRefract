@@ -294,12 +294,16 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
+        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.grows(&s.0)) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
+    }
+    /// The pill itself, not one of the buttons on it.
+    fn grows(&self, a: &Act) -> bool {
+        matches!(a, Act::Open(What::Shot) | Act::NoteOpen(_) | Act::Toggle(What::Home)) && self.st.grown().is_some()
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -324,8 +328,10 @@ impl App {
                 return;
             }
         }
-        if matches!(s.act, Act::Open(What::Shot)) && self.shown.panel.is_none() {
-            return self.open_soft(What::Shot, mon, r);
+        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.grows(&s.act) {
+            if let Some(w) = self.st.grown() {
+                return self.open_soft(w, mon, r);
+            }
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {

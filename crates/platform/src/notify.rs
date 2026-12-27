@@ -40,6 +40,11 @@ pub enum Cmd {
     Clear,
 }
 
+/// How often to ask whether something was written.
+const TURN: Duration = Duration::from_millis(500);
+/// So many turns one that is announced may take to be written down.
+const LATE: u32 = 15;
+
 /// The list that Windows itself keeps.
 fn database() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))
@@ -140,7 +145,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(TURN) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -176,7 +181,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
-                None if late < 5 => {
+                None if late < LATE => {
                     late += 1;
                     looks.again();
                     continue;
@@ -184,7 +189,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
+            late = if now.len() < ids.len() && late < LATE { late + 1 } else { 0 };
             looked = if late == 0 {
                 ids
             } else {

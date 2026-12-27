@@ -62,9 +62,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast => 46.0 + 16.0 * st.toast.as_ref().map_or(1, |t| toast_lines(&t.note)) as f32,
         _ => PILL_H,
     }
+}
+/// How many lines the pill gives the words of a notification. The rest shows when it is pointed at.
+fn toast_lines(n: &smooth_platform::notify::Note) -> usize {
+    n.body.chars().count().div_ceil(46).clamp(1, 3)
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
@@ -310,6 +314,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if !st.fresh.is_empty() && st.cfg.home.notifications {
+                let n = st.fresh.len().to_string();
+                chunk(f, tr("Notifications"), n.clone(), Act::Notes, &mut |f| {
+                    f.icon(g::BELL, 14.0, c.accent);
+                    f.gap(5.0);
+                    f.text(&n, 13.0, 600, c.text);
+                });
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -662,9 +674,19 @@ fn pill(f: &mut Flow, st: &State) {
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                let lines = toast_lines(n);
+                let words = if body.is_empty() { &n.app } else { &body };
+                let most = 16.0 * lines as f32 + 2.0;
+                let tall = if lines > 1 { ui.p.height(words, 12.5, 400, r.w).min(most) } else { most };
+                // In the middle, whether or not the words needed all the room.
+                let y = ((r.h - 20.0 - tall) / 2.0).round();
+                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, y, r.w, 20.0), 13.5, 600, c.text);
+                ui.p.text(words, rect(r.x, y + 20.0, r.w, tall + 1.0), smooth_compose::TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: lines > 1 });
             });
+            if st.turns.waiting() > 0 {
+                f.gap(8.0);
+                f.text(&format!("+{}", st.turns.waiting()), 12.0, 600, c.dim);
+            }
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
@@ -739,6 +761,61 @@ pub fn spaced(d: &str) -> String {
         return d.into();
     }
     d.chars().take(n / 2).chain([' ']).chain(d.chars().skip(n / 2)).collect()
+}
+
+const NOTE_W: f32 = 420.0;
+const NOTE_PAD: f32 = 18.0;
+const NOTE_FACE: f32 = 44.0;
+/// The head with who and when, and the buttons.
+const NOTE_REST: f32 = NOTE_PAD * 2.0 + 48.0 + 14.0 + 36.0;
+fn note_body(sh: &Shared, n: &smooth_platform::notify::Note) -> f32 {
+    if n.body.is_empty() {
+        return 0.0;
+    }
+    (sh.measure(&n.body, 13.5, 400, Some(NOTE_W - NOTE_PAD * 2.0)).1 + 12.0).ceil()
+}
+pub fn note_size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    let body = st.toast.as_ref().map_or(0.0, |t| note_body(sh, &t.note));
+    (NOTE_W, (NOTE_REST + body).min(ctx.h * 0.6))
+}
+/// The notification in the pill, grown: every word of it, and what can be done about it.
+pub fn note(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(Toast { note: n, .. }) = &st.toast else { return };
+    let whole = ui.p.area();
+    let label = format!("{}: {}. {}", n.app, n.title, n.body);
+    let s = ui.spot(whole, &label, 28.0, Act::NoteOpen(n.id));
+    s.alt = Act::Open(What::Menu(Menu::Notes(heap(n).into())));
+    s.glow = None;
+    let mut a = whole.inset(NOTE_PAD, NOTE_PAD);
+    let mut foot = a.cut_bottom(36.0);
+    a.cut_bottom(14.0);
+    let mut head = a.cut_top(48.0);
+    ui.sender(n, head.cut_left(NOTE_FACE).center(NOTE_FACE, NOTE_FACE));
+    head.cut_left(14.0);
+    let app = if n.app.is_empty() { st.app_name(&st.sender(n)) } else { n.app.clone() };
+    let title = if n.title.is_empty() { &app } else { &n.title };
+    if st.turns.waiting() > 0 {
+        ui.right(&format!("+{}", st.turns.waiting()), rect(head.right() - 40.0, head.y + 3.0, 40.0, 20.0), 12.5, 600, c.dim);
+    }
+    ui.text(title, rect(head.x, head.y + 3.0, head.w - 44.0, 22.0), 15.0, 600, c.text);
+    ui.text(&format!("{app} · {}", super::home::ago(st, n.at)), rect(head.x, head.y + 25.0, head.w, 18.0), 12.0, 400, c.dim);
+    if !n.body.is_empty() {
+        a.cut_top(12.0);
+        ui.para(&n.body, a, 13.5, c.text);
+    }
+    let muted = heap(n).to_string();
+    let mute = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| {
+        if !c.alerts.muted.contains(&muted) {
+            c.alerts.muted.push(muted.clone());
+        }
+    }));
+    let s = ui.icon_button(foot.cut_right(36.0), g::MUTE, &format!("{} {app}", tr("Mute")), mute);
+    s.tip = Some(s.label.clone());
+    foot.cut_right(8.0);
+    let [open, gone] = foot.columns(2, 8.0)[..] else { return };
+    ui.button(open, None, tr("Open"), Kind::Primary, Act::NoteOpen(n.id));
+    ui.button(gone, None, tr("Dismiss"), Kind::Normal, Act::NoteDismiss(n.id));
 }
 
 /// A one-time code from a notification.

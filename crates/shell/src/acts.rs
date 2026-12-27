@@ -204,8 +204,7 @@ impl App {
             }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
-                    self.dirty |= topic::NOTES;
+                    self.next_toast();
                 }
                 if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
@@ -224,8 +223,27 @@ impl App {
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
+                self.st.turns.clear();
+                self.st.fresh.clear();
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
+            }
+            Act::Notes => {
+                self.set_field(None);
+                self.st.tab = Tab::Notes;
+                self.act(Act::Open(What::Home), at);
+            }
+            Act::Spread(k) => {
+                if !self.st.spread.remove(&k) {
+                    self.st.spread.insert(k);
+                }
+                self.dirty |= topic::NOTES;
+            }
+            Act::HeapClear(k) => {
+                let ids: Vec<u32> = self.st.notes.iter().filter(|n| heap(n) == k).map(|n| n.id).collect();
+                self.st.turns.keep(|n| heap(n) != k);
+                self.st.spread.remove(&k);
+                ids.into_iter().for_each(|id| self.dismiss(id));
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -487,9 +505,11 @@ impl App {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
+            self.st.fresh.remove(&id);
+            self.st.turns.keep(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
-            self.st.toast = None;
+            self.next_toast();
         }
         self.dirty |= topic::NOTES;
     }

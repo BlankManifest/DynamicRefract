@@ -430,6 +430,11 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     fn settle(&mut self) -> Option<Instant> {
+        // Whoever has the list open has seen them.
+        if self.st.tab == Tab::Notes && !self.st.fresh.is_empty() && self.panel() == Some(&What::Home) {
+            self.st.fresh.clear();
+            self.dirty |= topic::NOTES;
+        }
         if self.dirty != 0 {
             self.aside();
             let dirty = std::mem::take(&mut self.dirty);
@@ -510,7 +515,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = matches!(self.panel(), Some(What::Home | What::Player));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -556,7 +561,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if matches!(self.panel(), Some(What::Home | What::Player)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -579,7 +584,12 @@ impl App {
             Tick::Pill => {
                 let now = Instant::now();
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
-                    self.st.toast = None;
+                    // Not while somebody is reading it.
+                    if self.panel() == Some(&What::Note) || matches!(self.hover, Some((_, Slot::Bar(Island::Pill), _))) {
+                        self.st.toast.iter_mut().for_each(|t| t.until = now + Duration::from_secs(1));
+                    } else {
+                        self.next_toast();
+                    }
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
@@ -1515,8 +1525,8 @@ impl App {
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // A screenshot preview can float above the pill while the other islands stay hidden.
-            let shot = panel.is_some() && self.panel() == Some(&What::Shot);
+            // What the pill grows into can float there while the other islands stay hidden.
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Note | What::Player));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -1828,6 +1838,10 @@ impl App {
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
+                let there = |id: &u32| self.st.notes.iter().any(|n| n.id == *id);
+                self.st.fresh.extend(fresh.iter().map(|n| n.id));
+                self.st.fresh.retain(there);
+                self.st.turns.keep(|n| n.id == 0 || there(&n.id));
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -1852,7 +1866,6 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -1863,9 +1876,49 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
-            self.dirty |= topic::NOTES;
+            self.line_up(n);
         }
+    }
+    /// Show it now, or after those that came before it.
+    fn line_up(&mut self, n: notify::Note) {
+        let now = Instant::now();
+        let who = |n: &notify::Note| (n.aumid.clone(), n.title.clone());
+        let secs = self.st.cfg.alerts.seconds;
+        let st = &mut self.st;
+        match &mut st.toast {
+            Some(t) if t.until > now && t.to == To::Sender && who(&t.note) == who(&n) => {
+                (t.note, t.until) = (n, now + Duration::from_secs(st.turns.seconds(secs) as u64));
+            }
+            Some(t) if t.until > now => {
+                st.turns.push(who(&n), n);
+                // What we say ourselves is not cut short.
+                if t.to == To::Sender {
+                    t.until = t.until.min(now + Duration::from_secs(st.turns.seconds(secs) as u64));
+                }
+            }
+            t => *t = Some(Toast { note: n, until: now + Duration::from_secs(secs as u64), to: To::Sender }),
+        }
+        // News goes before the song.
+        if self.soft {
+            if let Some(p) = self.shown.panel.as_mut().filter(|p| p.what == What::Player) {
+                p.what = What::Note;
+                self.dirty |= topic::VIEW;
+            }
+        }
+        self.dirty |= topic::NOTES;
+    }
+    /// The pill is done with this one.
+    pub fn next_toast(&mut self) {
+        if self.quiet() {
+            self.st.turns.clear();
+        }
+        let next = self.st.turns.take();
+        let secs = Duration::from_secs(self.st.turns.seconds(self.st.cfg.alerts.seconds) as u64);
+        self.st.toast = next.map(|note| Toast { note, until: Instant::now() + secs, to: To::Sender });
+        if self.st.toast.is_none() && self.panel() == Some(&What::Note) {
+            self.close(false);
+        }
+        self.dirty |= topic::NOTES;
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {

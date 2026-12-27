@@ -1,9 +1,9 @@
 //! When to look at something that cannot say that it has changed, but leaves a mark somewhere when it does.
 
 /// So many looks follow a change: the mark may be there a moment before the thing itself.
-const AFTER: u32 = 2;
+const AFTER: u32 = 3;
 /// And after so many turns without one there is a look anyway, in case the mark is wrong.
-const ANYWAY: u32 = 40;
+const ANYWAY: u32 = 120;
 
 /// Asked once every turn, with the mark as it is now.
 pub struct Looks<M> {
@@ -47,7 +47,7 @@ mod tests {
     fn nothing_new_is_not_looked_at() {
         let mut l = Looks::default();
         assert!(l.due(Some(1)), "the first time there is always something to see");
-        assert_eq!(turns(&mut l, Some(1), 40), AFTER as usize);
+        assert_eq!(turns(&mut l, Some(1), ANYWAY as usize), AFTER as usize);
         assert!(l.due(Some(2)), "a change is seen in the same turn");
     }
     #[test]
