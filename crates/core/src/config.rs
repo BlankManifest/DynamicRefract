@@ -106,6 +106,9 @@ pub enum Island {
     Tray,
     ShowDesktop,
     Headphones,
+    /// An activity beside the pill. It comes and goes, so it has no place in the settings.
+    #[serde(skip)]
+    Bubble(u8),
 }
 
 impl Island {
@@ -142,9 +145,25 @@ pub struct Config {
     pub search: SearchCfg,
     pub alerts: Alerts,
     pub headphones: Headphones,
+    pub live: Live,
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+}
+
+/// What the middle of the bar tells while it goes on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Live {
+    /// The agents of T3 Code.
+    pub agents: bool,
+    /// Claude Code, in the Claude app or anywhere else.
+    pub claude: bool,
+}
+impl Default for Live {
+    fn default() -> Live {
+        Live { agents: true, claude: true }
+    }
 }
 
 /// Bluetooth headphones.
@@ -317,6 +336,8 @@ pub struct Games {
 pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
+    /// The Client ID of the user's own app at Spotify; no secret.
+    pub spotify: String,
     pub clipboard: bool,
 }
 
@@ -423,7 +444,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], spotify: String::new(), clipboard: true }
     }
 }
 
@@ -470,6 +491,7 @@ impl Config {
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
             headphones: section(&t, "headphones"),
+            live: section(&t, "live"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
@@ -528,6 +550,7 @@ mod tests {
     #[test]
     fn every_section_is_read_back() {
         let mut c = Config::default();
+        c.live.claude = false;
         (c.headphones.show, c.headphones.pause, c.home.grow, c.alerts.lines) = (false, false, false, 1);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }

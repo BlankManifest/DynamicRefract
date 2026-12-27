@@ -1,12 +1,13 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
+use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::live::{arrange, Live};
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -36,6 +37,8 @@ pub enum What {
     Note,
     /// The song in the pill, with everything to steer it.
     Player,
+    /// An agent, step by step.
+    Agent(String),
     /// Headphones: how full each part is.
     Buds,
     /// A new version, and what is new in it.
@@ -117,6 +120,8 @@ pub enum Field {
     WifiPassword,
     Town,
     Github,
+    /// The Client ID for Spotify.
+    Spotify,
     Calendar,
     /// A file or address with limits.
     Limits,
@@ -200,8 +205,14 @@ pub enum Act {
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
+    /// An activity on the bar was clicked.
+    Live(LiveId),
+    /// Show a thread of T3 Code, or the window Claude works in.
     Agent(String),
+    /// Put the song in Liked Songs, or take it out.
+    Like(bool),
+    /// Sign in to Spotify, or out.
+    Spotify(bool),
     NoteDismiss(u32),
     NotesClear,
     /// The list of notifications.
@@ -355,11 +366,27 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// So long a login code is on offer.
+pub const CODE: Duration = Duration::from_secs(45);
+
+/// Something that goes on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LiveId {
+    Agent(String),
+    Media,
+    Timer,
+    Event,
+    /// A login code that has had its time in the pill.
+    Code,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
-    /// Agents that wait or work, when there is nothing else to tell.
-    Agents,
+    /// Two activities side by side.
+    Pair(LiveId, LiveId),
+    /// An agent alone.
+    Agent(String),
     Volume,
     /// Headphones have come, or are nearly empty.
     Buds,
@@ -434,6 +461,9 @@ pub struct State {
     pub spread: HashSet<String>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
+    /// The activity the user has brought to the front.
+    pub lead: Option<LiveId>,
+    pub spotify: os::spotify::Spotify,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -495,6 +525,8 @@ impl State {
             active: 0,
             attention: Default::default(),
             agents: None,
+            lead: None,
+            spotify: Default::default(),
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -652,20 +684,90 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
-        } else if self.code.as_ref().is_some_and(|c| c.until > now) {
+        } else if self.code_fresh() || self.offers_code() && self.lives(false).is_empty() {
             Pill::Code
-        } else if self.timer.is_some() {
-            Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
-        } else if self.track.is_some() {
-            Pill::Media
         } else {
-            Pill::Idle
+            let mut main = self.arranged().0.into_iter();
+            match (main.next(), main.next()) {
+                (Some(a), Some(b)) => Pill::Pair(a, b),
+                (Some(LiveId::Timer), _) => Pill::Timer,
+                (Some(LiveId::Media), _) => Pill::Media,
+                (Some(LiveId::Event), _) => self.next_event().map_or(Pill::Idle, |(start, title)| Pill::Next(start, title.into())),
+                (Some(LiveId::Agent(id)), _) => Pill::Agent(id),
+                _ => Pill::Idle,
+            }
+        }
+    }
+    fn offers_code(&self) -> bool {
+        self.code.as_ref().is_some_and(|c| c.until > Instant::now())
+    }
+    /// A code is offered for longer than anyone wants the pill in the way.
+    pub fn code_fresh(&self) -> bool {
+        let (now, secs) = (Instant::now(), Duration::from_secs(self.cfg.alerts.seconds as u64));
+        self.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE))
+    }
+    /// Everything that goes on, with or without a login code nobody has taken yet.
+    fn lives(&self, code: bool) -> Vec<Live<LiveId>> {
+        let mut v = vec![];
+        let live = |id, rank, tells| Live { id, rank, tells, waits: false };
+        let shown = |a: &&Agent| match a.maker {
+            Maker::T3 => self.cfg.live.agents,
+            Maker::Claude(_) => self.cfg.live.claude,
+        };
+        for a in self.agents.iter().flatten().filter(shown).filter(|a| a.phase == Phase::Working || a.phase.waits()) {
+            // One of them is in front, the others after everything else.
+            let first = !v.iter().any(|l: &Live<LiveId>| l.rank == 0);
+            let rank = if a.tells() && first { 0 } else { 4 };
+            v.push(Live { waits: a.phase.waits(), ..live(LiveId::Agent(a.id.clone()), rank, a.tells()) });
+        }
+        if let Some(t) = &self.track {
+            v.push(live(LiveId::Media, 1, t.playing));
+        }
+        if self.timer.is_some() {
+            v.push(live(LiveId::Timer, 2, true));
+        }
+        if self.next_event().is_some() {
+            v.push(live(LiveId::Event, 3, true));
+        }
+        if code && self.offers_code() && !self.code_fresh() {
+            v.push(live(LiveId::Code, 0, false));
+        }
+        v
+    }
+    /// Who is in the pill, and who beside it.
+    pub fn arranged(&self) -> (Vec<LiveId>, Vec<LiveId>) {
+        arrange(self.lives(!self.lives(false).is_empty()), self.lead.as_ref())
+    }
+    pub fn bubbles(&self) -> Vec<LiveId> {
+        self.arranged().1
+    }
+    /// The island an activity is in.
+    pub fn place_of(&self, id: &LiveId) -> Island {
+        self.bubbles().iter().position(|b| b == id).map_or(Island::Pill, |k| Island::Bubble(k as u8))
+    }
+    pub fn agent(&self, id: &str) -> Option<&Agent> {
+        self.agents.iter().flatten().find(|a| a.id == id)
+    }
+    /// The program an agent belongs to, if it is installed.
+    pub fn app_of(&self, a: &Agent) -> Option<&os::apps::App> {
+        match a.maker {
+            Maker::T3 => self.t3(),
+            Maker::Claude(_) => self.apps.iter().find(|a| a.name == "Claude"),
+        }
+    }
+    /// What Spotify itself says about the song that is playing.
+    pub fn song(&self) -> Option<&os::spotify::Song> {
+        self.spotify.song.as_ref().filter(|s| self.in_spotify() && self.track.as_ref().is_some_and(|t| t.title == s.title))
+    }
+    pub fn in_spotify(&self) -> bool {
+        self.track.as_ref().is_some_and(|t| t.app.to_lowercase().contains("spotify"))
+    }
+    /// What an activity grows into when it is pointed at.
+    pub fn unfolds(&self, id: &LiveId) -> Option<What> {
+        match id {
+            LiveId::Media if self.cfg.home.grow => Some(What::Player),
+            LiveId::Agent(id) if self.agent(id).is_some() => Some(What::Agent(id.clone())),
+            _ => None,
         }
     }
     /// What the pill grows into when it is pointed at.
@@ -674,7 +776,6 @@ impl State {
             Pill::Shot => Some(What::Shot),
             Pill::Buds => Some(What::Buds),
             Pill::Toast if self.cfg.alerts.grow && self.toast.as_ref().is_some_and(|t| t.to == To::Sender && !t.note.aumid.is_empty()) => Some(What::Note),
-            Pill::Media if self.cfg.home.grow => Some(What::Player),
             _ => None,
         }
     }
@@ -682,22 +783,13 @@ impl State {
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
     }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
-        if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
-            all().filter(|a| a.phase == Phase::Working).collect()
-        } else {
-            waiting
-        }
-    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        t.windows.iter().any(|w| self.attention.contains(w))
+            || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.maker == Maker::T3 && a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.
-    fn next_event(&self) -> Option<(i64, &str)> {
+    pub fn next_event(&self) -> Option<(i64, &str)> {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
@@ -764,6 +856,35 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn activities_share_the_middle() {
+        use smooth_core::agents::{Doing, Step, Work};
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let step = Step { doing: Doing::Search, what: String::new(), from: 1, to: None };
+        let agent = |id: &str, steps| Agent { id: id.into(), phase: Phase::Working, work: Work { steps, ..Default::default() }, ..Default::default() };
+        let id = |s: &str| LiveId::Agent(s.into());
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Idle, vec![]));
+        // It has nothing to tell yet, so the pill stays what it was.
+        st.agents = Some(vec![agent("a", vec![])]);
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Idle, vec![id("a")]));
+        st.agents = Some(vec![agent("a", vec![step.clone()])]);
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Agent("a".into()), vec![]));
+        st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
+        assert_eq!(st.pill(), Pill::Pair(id("a"), LiveId::Timer));
+        st.agents = Some(vec![agent("a", vec![step.clone()]), agent("b", vec![step])]);
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Pair(id("a"), LiveId::Timer), vec![id("b")]));
+        assert_eq!((st.place_of(&id("b")), st.place_of(&id("a"))), (Island::Bubble(0), Island::Pill));
+        st.lead = Some(id("b"));
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Pair(id("b"), id("a")), vec![LiveId::Timer]));
+        // A code has the pill for a moment, then waits beside it.
+        let code = |left| Some(Code { digits: "123456".into(), from: String::new(), copied: false, until: Instant::now() + Duration::from_secs(left) });
+        st.code = code(45);
+        assert_eq!(st.pill(), Pill::Code);
+        st.code = code(20);
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Pair(id("b"), id("a")), vec![LiveId::Timer, LiveId::Code]));
+        (st.agents, st.timer) = (None, None);
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Code, vec![]));
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

@@ -28,6 +28,7 @@ use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
 /// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `scroll=300` moves the page, `desk=700` shows a screen that high, with the bar and the view grown out of it.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -64,11 +65,19 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        let num = |f: &str| val(f).and_then(|s| s.parse::<f32>().ok());
+        let (desk, scroll) = (num("desk"), num("scroll").unwrap_or(0.0));
+        if desk.is_some() {
+            st.buds = Some(airpods());
+            st.code = None;
+            st.agents.get_or_insert_with(|| vec![agent("Dark theme for the settings", Phase::Working)]);
+            st.cfg.bar.order = vec![Island::Apps, Island::Pill, Island::Status, Island::Headphones, Island::Memory];
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, desk, scroll)?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -185,6 +194,30 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "agent-card" => {
+            st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working)]);
+            What::Agent("Dark theme for the settings".into())
+        }
+        "agent-asks" => {
+            st.agents = Some(vec![agent("Release notes", Phase::Question)]);
+            What::Agent("Release notes".into())
+        }
+        "liked" => {
+            if let Some(t) = &mut st.track {
+                (t.app, t.sources) = ("Spotify.exe".into(), 1);
+            }
+            st.spotify = os::spotify::Spotify { access: os::spotify::Access::On, song: Some(os::spotify::Song::sample("Northern Lights", "Evening drive")) };
+            What::Player
+        }
+        "live-bar" => {
+            st.buds = Some(airpods());
+            st.code = None;
+            let quiet = Agent { work: Default::default(), ..agent("Tidy up", Phase::Working) };
+            st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), quiet]);
+            st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true });
+            st.cfg.bar.order = vec![Island::Apps, Island::Pill, Island::Status, Island::Headphones, Island::Memory];
+            return Some(vec![]);
+        }
         "buds-bar" => {
             st.buds = Some(airpods());
             let at = st.cfg.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
@@ -251,13 +284,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
-                if mode != "music" {
-                    st.track = None;
-                }
+                let song = if mode == "music" { st.track.clone() } else { st.track.take() };
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
+                    "pair" => {
+                        st.track = song;
+                        st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working)]);
+                    }
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
@@ -433,7 +468,16 @@ fn new_version(newer: bool) -> Update {
 }
 
 fn agent(title: &str, phase: Phase) -> Agent {
-    Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
+    use smooth_core::agents::{Doing, Step, Work};
+    let now = os::util::now();
+    let step = |doing, what: &str, from, to: Option<i64>| Step { doing, what: what.into(), from: now - from, to: to.map(|t| now - t) };
+    let steps = vec![
+        step(Doing::Read, "theme.ts", 161, Some(158)),
+        step(Doing::Change, "settings.css", 140, Some(133)),
+        step(Doing::Change, "theme.ts", 96, Some(94)),
+        step(Doing::Command, "npm test", 14, None),
+    ];
+    Agent { id: title.into(), title: title.into(), project: "Notes".into(), phase, work: Work { since: now - 161, steps, commands: 12, files: 5 }, ..Default::default() }
 }
 
 fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
@@ -446,7 +490,7 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
 }
 
 /// One view the way the compositor would show it.
-pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
+pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect, scroll: f32) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
         let mut ui = Ui::new(p, st, ctx);
@@ -475,7 +519,7 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            p.inner(rect(r.x, r.y - scroll, r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
@@ -491,10 +535,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, desk: Option<f32>, scroll: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let panel = list.first().filter(|_| desk.is_some()).and_then(|x| Some((crate::overlay::panel_owner(st, x)?, views::size(st, sh, ctx, x), x)));
     let (w, h) = match list.first() {
+        _ if panel.is_some() => (1920.0, desk.unwrap_or(1080.0)),
+        None if desk.is_some() => (1920.0, desk.unwrap_or(1080.0)),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -507,20 +554,20 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
-        match list.first() {
+        match list.first().filter(|_| panel.is_none()) {
             None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
+                let all = layout::islands(st, sh, &mut ctx, panel.map(|p| (p.0, p.1)));
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
-                    let what = What::Island(i);
+                    let what = panel.filter(|p| p.0 == i).map_or(What::Island(i), |p| p.2.clone());
                     glass(p, st, r, views::radius(&what, r.h));
-                    view(p, st, ctx, &what, r);
+                    view(p, st, ctx, &what, r, scroll);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
                 glass(p, st, r, views::radius(x, r.h));
-                view(p, st, ctx, x, r);
+                view(p, st, ctx, x, r, scroll);
             }
         }
     })?;

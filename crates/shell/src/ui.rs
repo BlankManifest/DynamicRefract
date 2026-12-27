@@ -83,6 +83,9 @@ pub mod g {
     pub const SHUFFLE: char = '\u{E8B1}';
     pub const REPEAT: char = '\u{E8EE}';
     pub const REPEAT_ONE: char = '\u{E8ED}';
+    pub const HEART: char = '\u{EB51}';
+    pub const HEART_FULL: char = '\u{EB52}';
+    pub const LIST: char = '\u{E90B}';
     pub const CAST: char = '\u{EC15}';
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';

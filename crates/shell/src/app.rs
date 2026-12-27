@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, buds, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, buds, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -101,7 +101,6 @@ struct TrayMenu {
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
-const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -131,6 +130,7 @@ pub struct Services {
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
     pub buds: Sender<buds::Cmd>,
+    pub spotify: Sender<spotify::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
@@ -177,7 +177,7 @@ pub struct App {
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
-    agents_at: Option<(u64, std::time::SystemTime)>,
+    agents_at: (Option<(u64, std::time::SystemTime)>, Option<u64>),
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -283,6 +283,7 @@ impl App {
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             buds: buds::start(link.post(Msg::Buds)),
+            spotify: spotify::start(st.cfg.feeds.spotify.clone(), link.post(Msg::Spotify)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
@@ -307,7 +308,7 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
-            agents_at: None,
+            agents_at: (None, None),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -537,17 +538,20 @@ impl App {
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = matches!(self.panel(), Some(What::Home | What::Player));
+        let steps = matches!(self.panel(), Some(What::Agent(_)));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
             self.after(Tick::Second, if ms > 990 || left.is_zero() { 1 } else { ms });
-        } else if home && playing {
+        } else if home && playing || steps {
             self.after(Tick::Second, 1000);
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.buds_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        // A code gives way to what goes on before its time is up.
+        let aside = self.st.code.as_ref().filter(|c| !c.copied).map(|c| c.until + Duration::from_secs(self.st.cfg.alerts.seconds as u64) - CODE);
+        let ends = [aside, self.st.volume_until, self.st.buds_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -715,16 +719,18 @@ impl App {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
             }
-            Tick::Agents if self.st.cfg.alerts.agents != Agents::Off => {
-                let now = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::stamp(&r));
+            Tick::Agents if self.reads_agents() != (false, false) => {
+                let (t3, claude) = self.reads_agents();
+                let t3_at = os::agents::root().filter(|_| t3).and_then(|r| os::agents::stamp(&r));
+                let now = (t3_at, os::claude::root().filter(|_| claude).and_then(|r| os::claude::stamp(&r)));
                 if now != self.agents_at {
                     self.agents_at = now;
-                    jobs::agents(&self.link);
+                    jobs::agents(&self.link, t3, claude);
                 }
                 self.after(Tick::Agents, 2000);
             }
             Tick::Agents => {
-                (self.agents_at, self.st.agents) = (None, None);
+                (self.agents_at, self.st.agents) = ((None, None), None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
             Tick::Update => {
@@ -976,7 +982,12 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                let title = |t: &Option<media::Track>| t.as_ref().map(|t| t.title.clone());
+                let other = title(&t) != title(&st.track);
                 st.track = t;
+                if other {
+                    self.ask_spotify();
+                }
                 self.dirty |= topic::MEDIA;
             }
             Msg::Levels(v) => {
@@ -1192,6 +1203,14 @@ impl App {
                 }
                 self.st.update.stage = Stage::Failed(e);
                 self.dirty |= topic::UPDATE;
+            }
+            Msg::Spotify(s) => {
+                let on = s.access == spotify::Access::On && st.spotify.access != spotify::Access::On;
+                st.spotify = s;
+                if on {
+                    self.ask_spotify();
+                }
+                self.dirty |= topic::MEDIA | topic::VIEW;
             }
             Msg::Agents(now) => {
                 if now != st.agents {
@@ -1638,7 +1657,7 @@ impl App {
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // What the pill grows into can float there while the other islands stay hidden.
-            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Note | What::Player | What::Buds));
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Note | What::Player | What::Agent(_) | What::Buds));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -1661,9 +1680,7 @@ impl App {
     /// Has the pill something to say that is worth coming out for? Over a video only the volume is.
     fn news(&self, full: bool) -> bool {
         let (st, now) = (&self.st, Instant::now());
-        let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
-        // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
+        let code = st.code_fresh();
         let shot = st.shot.is_some_and(|s| s.until > now);
         st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.pill() == Pill::Buds || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
@@ -1757,7 +1774,7 @@ impl App {
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&self.st, &what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1806,6 +1823,10 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        if what == What::Player {
+            // It may have been liked in Spotify itself in the meantime.
+            self.ask_spotify();
+        }
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -1858,7 +1879,7 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::Spotify, &c.feeds.spotify)] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -2154,15 +2175,31 @@ impl App {
             }
         }
     }
+    /// Whose agents are of interest: those of T3 Code, those of Claude.
+    fn reads_agents(&self) -> (bool, bool) {
+        let c = &self.st.cfg;
+        (c.live.agents || c.alerts.agents != Agents::Off, c.live.claude)
+    }
+    fn ask_spotify(&self) {
+        if let Some(t) = self.st.track.as_ref().filter(|_| self.st.spotify.access == spotify::Access::On && self.st.in_spotify()) {
+            let _ = self.to.spotify.send(spotify::Cmd::Song(t.title.clone()));
+        }
+    }
     /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
     fn agents(&mut self, now: Option<Vec<Agent>>) {
         let was = std::mem::replace(&mut self.st.agents, now);
         self.dirty |= topic::APPS | topic::PILL;
+        // What it was showing is over.
+        let over = matches!(self.panel(), Some(What::Agent(id)) if self.st.agent(id).is_none_or(|a| a.phase != Phase::Working && !a.phase.waits()));
+        if over {
+            self.close(false);
+        }
         let (Some(was), Some(now)) = (was, &self.st.agents) else { return };
         let mut news = smooth_core::agents::news(&was, now);
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.agents));
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
-        let app = self.st.t3().map_or(String::new(), |a| a.id.clone());
+        let app = self.st.app_of(&a).map_or(String::new(), |a| a.id.clone());
+        let from = crate::views::live::maker(&a);
         let looking = !app.is_empty() && self.st.owner.get(&self.st.active) == Some(&app);
         if looking || self.quiet() {
             return;
@@ -2170,7 +2207,7 @@ impl App {
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
         if let Some(t) = &mut self.st.toast {
-            (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
+            (t.note.app, t.note.aumid, t.to) = (from.into(), app, To::Thread(a.id));
         }
     }
     // New versions.
@@ -2322,7 +2359,10 @@ impl App {
             self.st.notes.clear();
             self.st.notes_denied = false;
         }
-        if was.alerts.agents != now.alerts.agents {
+        if was.feeds.spotify != now.feeds.spotify {
+            let _ = self.to.spotify.send(spotify::Cmd::Client(now.feeds.spotify.clone()));
+        }
+        if was.alerts.agents != now.alerts.agents || was.live != now.live {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {

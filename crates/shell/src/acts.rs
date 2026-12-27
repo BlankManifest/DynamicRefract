@@ -5,13 +5,14 @@ use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use smooth_core::agents::Maker;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, buds, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, buds, clipboard, media, net, notify, power, spotify, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -56,7 +57,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&self.st, &w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -202,11 +203,47 @@ impl App {
                 }
                 self.todos_changed();
             }
+            Act::Live(id) => {
+                let aside = self.st.bubbles().contains(&id);
+                self.st.lead = Some(id.clone());
+                // One with something to tell comes to the front. What has nothing to tell stays where it is, so the click is for what is behind it.
+                if aside && !self.st.bubbles().contains(&id) {
+                    if self.soft {
+                        self.close(false);
+                    }
+                    self.dirty |= topic::PILL;
+                    return;
+                }
+                match id {
+                    LiveId::Agent(id) => self.act(Act::Agent(id), at),
+                    LiveId::Code => self.act(Act::CopyCode, at),
+                    LiveId::Media | LiveId::Timer | LiveId::Event => self.act(Act::Toggle(What::Home), at),
+                }
+            }
+            Act::Like(on) => {
+                if let Some(s) = &mut self.st.spotify.song {
+                    s.liked = Some(on);
+                }
+                let _ = self.to.spotify.send(spotify::Cmd::Like(on));
+                self.dirty |= topic::MEDIA;
+            }
+            Act::Spotify(on) => {
+                self.commit_field();
+                let _ = self.to.spotify.send(if on { spotify::Cmd::SignIn } else { spotify::Cmd::SignOut });
+            }
             Act::Agent(id) => {
                 if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
                     self.next_toast();
                 }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
+                if let Some(Maker::Claude(pid)) = self.st.agent(&id).map(|a| a.maker) {
+                    if self.soft {
+                        self.close(false);
+                    }
+                    let line = smooth_platform::stats::line_of(pid);
+                    if let Some(w) = line.iter().find_map(|p| self.st.wins.iter().find(|w| w.pid == *p)).map(|w| w.hwnd) {
+                        self.act(Act::Window(w), at);
+                    }
+                } else if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
             }
@@ -633,7 +670,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Spotify => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -643,6 +680,7 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::Spotify => self.set(|c| c.feeds.spotify = t),
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

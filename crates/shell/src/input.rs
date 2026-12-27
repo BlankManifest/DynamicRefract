@@ -138,7 +138,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && !matches!(i, Island::Pill | Island::Bubble(_)) && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -280,7 +280,7 @@ impl App {
             _ => None,
         };
         if self.soft {
-            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
+            let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(|p| crate::overlay::panel_owner(&self.st, p)) == Some(i)));
             match (&windows, self.panel()) {
                 (Some(a), Some(What::Windows(b))) if a == b => self.cancel(Tick::Unhover),
                 // From one app to the next without waiting.
@@ -294,17 +294,21 @@ impl App {
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
                 self.after(Tick::Tip, rest);
             }
-        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.grows(&s.0)) {
-            // Messages leave again soon; music stays, and a pointer that only passes by is no wish to see it.
-            let wait = if self.st.pill() == Pill::Media { self.st.cfg.home.grow_after as u64 } else { 250 };
+        } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill | Island::Bubble(_)), _))) && spot.as_ref().is_some_and(|s| self.grows(&s.0).is_some()) {
+            // Messages leave again soon; activities stay, and a pointer that only passes by is no wish to see them.
+            let wait = if matches!(spot, Some((Act::Live(_), _))) { self.st.cfg.home.grow_after as u64 } else { 250 };
             self.after(Tick::Tip, wait);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }
     }
     /// The pill itself, not one of the buttons on it.
-    fn grows(&self, a: &Act) -> bool {
-        matches!(a, Act::Open(What::Shot | What::Buds) | Act::NoteOpen(_) | Act::Toggle(What::Home)) && self.st.grown().is_some()
+    fn grows(&self, a: &Act) -> Option<What> {
+        match a {
+            Act::Live(id) => self.st.unfolds(id),
+            Act::Open(What::Shot | What::Buds) | Act::NoteOpen(_) => self.st.grown(),
+            _ => None,
+        }
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
@@ -329,8 +333,8 @@ impl App {
                 return;
             }
         }
-        if slot == Slot::Bar(Island::Pill) && self.shown.panel.is_none() && self.grows(&s.act) {
-            if let Some(w) = self.st.grown() {
+        if matches!(slot, Slot::Bar(Island::Pill | Island::Bubble(_))) && self.shown.panel.is_none() {
+            if let Some(w) = self.grows(&s.act) {
                 return self.open_soft(w, mon, r);
             }
         }
@@ -600,7 +604,7 @@ impl App {
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
+        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && !matches!(b.0, Island::Bubble(_)) && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
         let mut order = self.st.cfg.bar.order.clone();
         order.retain(|o| *o != i);
         let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
@@ -614,7 +618,7 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Bubble(_) | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;

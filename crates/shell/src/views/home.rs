@@ -177,11 +177,39 @@ fn media(ui: &mut Ui, r: Rect, full: bool) {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
+    if full && st.in_spotify() {
+        use smooth_platform::spotify::Access;
+        let liked = st.song().map(|s| s.liked);
+        let b = top.cut_right(32.0);
+        let b = rect(b.x, b.y, 30.0, 30.0);
+        match (st.spotify.access, liked) {
+            (Access::On, Some(Some(on))) => {
+                ui.p.icon(if on { g::HEART_FULL } else { g::HEART }, b, 16.0, if on { c.good } else { c.dim });
+                let s = ui.spot(b, tr("Liked Songs"), 15.0, Act::Like(!on));
+                (s.role, s.tip) = (Role::Toggle(on), Some(if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") }.into()));
+            }
+            // It takes a moment to find out.
+            (Access::On, _) => ui.p.icon(g::HEART, b, 16.0, c.faint),
+            _ => {
+                ui.p.icon(g::HEART, b, 16.0, c.faint);
+                ui.spot(b, tr("Connect Spotify"), 15.0, Act::Open(What::Settings(Page::Home))).tip = Some(tr("Connect Spotify").into());
+            }
+        }
+    }
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
-    if full && t.album != t.title {
-        ui.text(&t.album, rect(top.x, top.y + 39.0, top.w, 18.0), 12.0, 400, c.dim);
+    if full {
+        let list = st.song().and_then(|s| if s.from == smooth_core::spotify::From::Liked { Some(tr("Liked Songs")) } else { s.list.as_deref() });
+        let line = rect(top.x, top.y + 40.0, top.w, 18.0);
+        match list {
+            Some(name) => {
+                ui.p.icon(g::LIST, rect(line.x, line.y, 15.0, line.h), 12.0, c.dim);
+                ui.text(name, rect(line.x + 20.0, line.y, line.w - 20.0, line.h), 12.0, 600, c.dim);
+            }
+            None if t.album != t.title => ui.text(&t.album, line, 12.0, 400, c.dim),
+            None => {}
+        }
     }
     if let Some(act) = open {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));

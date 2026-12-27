@@ -4,7 +4,7 @@ use crate::ui::{g, Kind, Ui};
 use smooth_core::buds::{name, single, Level};
 use smooth_core::color::Color;
 use smooth_core::i18n::{percent, tr};
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 use smooth_platform::buds::Headset;
 
 struct Part {
@@ -20,17 +20,42 @@ fn parts(h: &Headset) -> Vec<Part> {
         _ => vec![Part { label: tr("Battery"), level: h.percent().map(|percent| Level { percent, charging: false }), worn: false }],
     }
 }
-/// What is known, each with the shortest mark that tells it from the others.
-pub fn levels(h: &Headset) -> Vec<(String, Level)> {
-    let all = parts(h);
-    let names: Vec<_> = all.iter().map(|p| p.label).collect();
-    let mark = |i: usize| if all.len() == 1 { String::new() } else { initial(&names, i) };
-    all.iter().enumerate().filter_map(|(i, p)| Some((mark(i), p.level?))).collect()
+/// Small pictures of the parts, for where there is no room for words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Left,
+    Right,
+    Case,
 }
-fn initial(names: &[&str], i: usize) -> String {
-    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
-    let n = (1..4).find(|n| names.iter().enumerate().all(|(k, o)| k == i || cut(o, *n) != cut(names[i], *n)));
-    cut(names[i], n.unwrap_or(4))
+impl Mark {
+    pub fn width(self) -> f32 {
+        if self == Mark::Case {
+            17.0
+        } else {
+            9.0
+        }
+    }
+    pub fn draw(self, ui: &Ui, r: Rect, col: Color) {
+        let p = &ui.p;
+        if self == Mark::Case {
+            let q = r.center(16.0, 12.5);
+            p.stroke(q, 4.2, 1.4, col);
+            // The lid, and the light under it.
+            p.fill(rect(q.x + 1.0, q.y + 4.2, q.w - 2.0, 1.2), 0.0, col);
+            return p.circle(q.cx(), q.y + 8.2, 0.9, col);
+        }
+        // The stem is on the inside, the head leans out towards the ear.
+        let q = r.center(8.0, 15.0);
+        let (head, stem) = if self == Mark::Left { (q.x + 3.6, q.right() - 2.9) } else { (q.right() - 3.6, q.x + 0.1) };
+        p.fill(rect(head - 3.6, q.y, 7.2, 7.6), 3.6, col);
+        p.fill(rect(stem, q.y + 2.6, 2.8, 12.2), 1.4, col);
+    }
+}
+/// What is known, and of which part.
+pub fn levels(h: &Headset) -> Vec<(Option<Mark>, Level)> {
+    let all = parts(h);
+    let several = all.len() > 1;
+    all.iter().zip([Mark::Left, Mark::Right, Mark::Case]).filter_map(|(p, m)| Some((several.then_some(m), p.level?))).collect()
 }
 pub fn color(ui: &Ui, percent: u8) -> Color {
     if percent <= 20 {
@@ -84,17 +109,5 @@ pub fn draw(ui: &mut Ui) {
             _ => "",
         };
         ui.center(sub, rect(r.x, r.y + 82.0, r.w, 16.0), 11.0, 400, c.dim);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::initial;
-    #[test]
-    fn marks_are_short_and_differ() {
-        let all = |n: [&str; 3]| [0, 1, 2].map(|i| initial(&n, i));
-        assert_eq!(all(["Left", "Right", "Case"]), ["L", "R", "C"]);
-        assert_eq!(all(["Sol", "Sağ", "Kutu"]), ["So", "Sa", "K"]);
-        assert_eq!(all(["左", "右", "ケース"]), ["左", "右", "ケ"]);
     }
 }

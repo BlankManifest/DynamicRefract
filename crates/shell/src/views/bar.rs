@@ -23,39 +23,43 @@ pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
 /// Lays things out from left to right. Without a painter it only measures.
-struct Flow<'u, 'a, 'p> {
-    ui: Option<&'u mut Ui<'a, 'p>>,
-    sh: &'u Shared,
-    c: Palette,
-    x: f32,
-    h: f32,
+pub struct Flow<'u, 'a, 'p> {
+    pub ui: Option<&'u mut Ui<'a, 'p>>,
+    pub sh: &'u Shared,
+    pub c: Palette,
+    pub x: f32,
+    pub h: f32,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
-    fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+    pub fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
         let r = rect(self.x, 0.0, w, self.h);
         if let Some(ui) = &mut self.ui {
             f(ui, r);
         }
         self.x += w;
     }
-    fn gap(&mut self, w: f32) {
+    pub fn gap(&mut self, w: f32) {
         self.x += w;
     }
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
-    fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
+    pub fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
     }
-    fn icon(&mut self, glyph: char, size: f32, col: Color) {
+    pub fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
     }
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = match i {
+        Island::Pill => pill_height(st),
+        Island::Bubble(_) => PILL_H,
+        _ => H,
+    };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
@@ -82,7 +86,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::ShowDesktop => Some(s.label.clone()),
+            Island::ShowDesktop | Island::Bubble(_) => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -113,7 +117,9 @@ fn detail(st: &State, i: Island) -> String {
 /// Islands that are one big button: what they are called and what they open.
 fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
+    let live = |id: LiveId| (super::live::words(st, &id), Act::Live(id));
     match i {
+        Island::Bubble(k) => st.bubbles().get(k as usize).cloned().map(live),
         Island::Pill => Some(match st.pill() {
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
@@ -126,14 +132,13 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     },
                 )
             }
-            Pill::Agents => match st.busy_agents()[..] {
-                [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
-            },
+            // Each of the two is a button of its own.
+            Pill::Pair(..) => return None,
+            Pill::Agent(id) => live(LiveId::Agent(id)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Buds => (super::buds::words(st.buds.as_ref()?), Act::Open(What::Buds)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => live(LiveId::Media),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -278,15 +283,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Bubble(k) => return super::live::bubble(f, st, k),
         Island::Headphones => {
             let Some(h) = on_the_bar(st) else { return };
-            f.gap(12.0);
-            f.icon(g::HEADPHONES, 14.0, c.dim);
-            for (mark, l) in super::buds::levels(h) {
-                f.gap(9.0);
-                if !mark.is_empty() {
-                    f.text(&mark, 12.5, 400, c.dim);
-                    f.gap(4.0);
+            let levels = super::buds::levels(h);
+            f.gap(4.0);
+            if levels.iter().all(|l| l.0.is_none()) {
+                f.gap(8.0);
+                f.icon(g::HEADPHONES, 14.0, c.dim);
+            }
+            for (mark, l) in levels {
+                f.gap(10.0);
+                if let Some(m) = mark {
+                    // Opaque, as its parts overlap.
+                    f.add(m.width(), |ui, r| m.draw(ui, r, c.solid.mix(c.text, 0.72)));
+                    f.gap(5.0);
                 }
                 let color = if l.percent <= 20 && !l.charging { c.bad } else { c.text };
                 f.sized(&smooth_core::i18n::percent(l.percent), "88%", 13.0, 600, color);
@@ -599,29 +610,21 @@ fn pill(f: &mut Flow, st: &State) {
             f.text(&greeting(st), 13.5, 600, c.text);
             f.gap(20.0);
         }
-        Pill::Agents => {
-            let list = st.busy_agents();
-            let Some(a) = list.first() else { return };
-            let waits = a.phase.waits();
+        Pill::Pair(a, b) => {
+            super::live::segment(f, st, &a);
+            super::live::line(f);
+            super::live::segment(f, st, &b);
+        }
+        Pill::Agent(id) => {
+            let Some(a) = st.agent(&id) else { return };
             f.gap(11.0);
-            f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
-            });
+            f.add(26.0, |ui, r| super::live::face(ui, a, r.center(26.0, 26.0)));
             f.gap(10.0);
-            let n = list.len() as u64;
-            let title = match n {
-                1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you"),
-                _ => plural(n, "agent at work", "agents at work"),
-            };
-            let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
-            f.add(w.clamp(60.0, 230.0), |ui, r| {
-                if n > 1 {
-                    return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
-                }
-                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(doing(a.phase), rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if waits { c.warn } else { c.dim });
+            let line = super::live::at(a);
+            let w = f.sh.measure(&a.title, 13.0, 600, None).0.max(f.sh.measure(&line, 11.5, 400, None).0).ceil() + 2.0;
+            f.add(w.clamp(90.0, 260.0), |ui, r| {
+                ui.text(&a.title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&line, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if a.phase.waits() { c.warn } else { c.dim });
             });
             f.gap(18.0);
         }

@@ -22,6 +22,16 @@ fn main() {
                 }
                 println!("local-utc {} idle {} name set: {}", util::local_now() - util::now(), util::idle_seconds(), !util::user_name().is_empty());
             }
+            "agents" => {
+                let rows = agents::root().and_then(|r| agents::read(&r)).unwrap_or_default();
+                println!("T3 Code: {} threads in {:?}", rows.len(), t.elapsed());
+                for r in rows.iter().filter(|r| r.work.since > 0) {
+                    println!("{} {:?}", r.status, r.work);
+                }
+                let t = Instant::now();
+                let all = claude::root().map(|r| claude::read(&r)).unwrap_or_default();
+                println!("Claude: {all:?} in {:?}", t.elapsed());
+            }
             "buds" => {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let _own = buds::start(std::sync::Arc::new(move |b: Option<buds::Headset>| {

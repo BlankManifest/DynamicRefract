@@ -62,8 +62,9 @@ pub enum Msg {
     Fetched(f32),
     /// It is in place, or what went wrong.
     Updated(Result<(), String>),
-    /// The threads of T3 Code, if they could be read.
+    /// The threads of T3 Code and the sessions of Claude, if they could be read.
     Agents(Option<Vec<Agent>>),
+    Spotify(os::spotify::Spotify),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
@@ -398,11 +399,14 @@ fn t3_files() -> Option<Vec<PathBuf>> {
     v.sort();
     Some(v)
 }
-pub fn agents(link: &Link) {
+pub fn agents(link: &Link, t3: bool, claude: bool) {
     let link = link.clone();
     thread("agents", move || {
-        let rows = os::agents::root().and_then(|r| os::agents::read(&r));
-        link.send(Msg::Agents(rows.map(|r| smooth_core::agents::agents(&r))));
+        let mut all = os::agents::root().filter(|_| t3).and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r));
+        if let Some(root) = os::claude::root().filter(|_| claude) {
+            all.get_or_insert_default().extend(os::claude::read(&root));
+        }
+        link.send(Msg::Agents(all));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.

@@ -3,6 +3,7 @@ pub mod bar;
 pub mod buds;
 pub mod clips;
 pub mod home;
+pub mod live;
 pub mod menu;
 pub mod quick;
 pub mod settings;
@@ -58,6 +59,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Note => tr("Notifications").into(),
         What::Player => tr("Music").into(),
         What::Buds => tr("Headphones").into(),
+        What::Agent(id) => st.agent(id).map_or(String::new(), |a| a.title.clone()),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -77,7 +79,7 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | NET | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Pill | I::Bubble(_)) => PILL | NET | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | NOTES,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::Headphones) => NET,
@@ -98,6 +100,7 @@ pub fn topics(w: &What) -> u32 {
         What::Note => NOTES | ICONS | VIEW | CLOCK,
         What::Player => MEDIA | ICONS | VIEW,
         What::Buds => NET | VIEW,
+        What::Agent(_) => PILL | TIMER | ICONS | APPS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
@@ -143,6 +146,10 @@ pub fn key(st: &State, w: &What) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
+                Pill::Pair(a, b) => {
+                    let part = |id: &LiveId| if *id == LiveId::Media { st.track.as_ref().map_or(String::new(), |t| t.title.clone()) } else { format!("{id:?}") };
+                    format!("p{}/{}", part(&a), part(&b))
+                }
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
@@ -150,6 +157,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(I::Bubble(k)) => (format!("{:?}", st.bubbles().get(*k as usize)), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
@@ -175,6 +183,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Note => bar::note_size(st, sh, ctx),
         What::Player => home::PLAYER_SIZE,
         What::Buds => buds::size(st),
+        What::Agent(id) => live::size(st, id),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
@@ -219,6 +228,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Note => bar::note(ui),
         What::Player => home::player(ui),
         What::Buds => buds::draw(ui),
+        What::Agent(id) => live::draw(ui, id),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),

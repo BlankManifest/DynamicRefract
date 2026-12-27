@@ -19,6 +19,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let order = &st.cfg.bar.order;
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
+    if let Some(at) = items.iter().position(|i| i.kind == Island::Pill) {
+        for k in (0..st.bubbles().len() as u8).rev() {
+            items.insert(at + 1, Item { kind: Island::Bubble(k), w: bar::PILL_H });
+        }
+    }
     // Keep the user's position in the order even when all favourite apps are closed.
     items.retain(|i| !matches!(i.kind, Island::Tray | Island::Headphones) || i.w > 0.0);
     // The apps take what the others leave.
@@ -51,7 +56,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     });
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
-        let at = order.iter().position(|o| *o == i).unwrap_or(mid);
+        let at = if matches!(i, Island::Bubble(_)) { mid + 1 } else { order.iter().position(|o| *o == i).unwrap_or(mid) };
         let hold = match at.cmp(&mid) {
             Ordering::Less => 1.0,
             Ordering::Equal => 0.5,
@@ -64,10 +69,11 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let bottom = st.cfg.bar.edge == Edge::Bottom;
     let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
     let place = |p: Placed<Island>| {
-        let rest = if p.kind == Island::Pill { bar::PILL_H } else { bar::H };
+        let rest = if matches!(p.kind, Island::Pill | Island::Bubble(_)) { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill => bar::pill_height(st),
+            _ if matches!(p.kind, Island::Bubble(_)) => bar::PILL_H,
             _ => bar::H,
         };
         // Panels grow away from the edge.

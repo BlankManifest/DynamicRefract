@@ -232,6 +232,27 @@ pub fn disks() -> Vec<Disk> {
         .collect()
 }
 
+/// A process and those that started it, the nearest first.
+pub fn line_of(pid: u32) -> Vec<u32> {
+    let mut parent = std::collections::HashMap::new();
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return vec![pid] };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            parent.insert(e.th32ProcessID, e.th32ParentProcessID);
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    let mut line = vec![pid];
+    // Numbers are used again, so this can go in circles.
+    while let Some(p) = parent.get(&line[line.len() - 1]).filter(|p| **p != 0 && !line.contains(p)) {
+        line.push(*p);
+    }
+    line
+}
+
 /// Whether a program with this file name is running.
 pub fn runs(exe: &str) -> bool {
     unsafe {

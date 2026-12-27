@@ -193,6 +193,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
         Island::Headphones => tr("Headphones"),
+        Island::Bubble(_) => tr("Live activities"),
     }
 }
 
@@ -289,6 +290,10 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Home => {
+            l.section(tr("Live activities"));
+            l.note(tr("Two at once share the pill, others and those with nothing to tell sit beside it. Point at one to see more."));
+            l.toggle("T3 Code", tr("What its agents are working on"), cfg.live.agents, |c| c.live.agents ^= true);
+            l.toggle("Claude", tr("What Claude Code is working on, also in the Claude app"), cfg.live.claude, |c| c.live.claude ^= true);
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -300,6 +305,25 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Grow when pointed at"), tr("The pill turns into a player"), cfg.home.grow, |c| c.home.grow ^= true);
             if cfg.home.grow {
                 l.pick(tr("Wait before it opens"), "", picks!(cfg.home.grow_after, home.grow_after; "0.3 s" => 300, "0.5 s" => 500, "0.7 s" => 700, "1 s" => 1000));
+            }
+            l.section("Spotify");
+            use smooth_platform::spotify::Access;
+            match st.spotify.access {
+                Access::On => l.button("Spotify", tr("Connected"), tr("Disconnect"), Act::Spotify(false)),
+                a => {
+                    l.note(tr(
+                        "Shows which playlist a song is from and puts it in Liked Songs. Spotify asks for Premium and an app of your own there; making one takes a few minutes and costs nothing.",
+                    ));
+                    l.button(tr("1. Make an app at Spotify"), tr("Tick “Web API” there"), tr("Open"), Act::Url("https://developer.spotify.com/dashboard/create".into()));
+                    l.button(tr("2. Give it this redirect URI"), smooth_core::spotify::RETURN, tr("Copy"), Act::Copy(smooth_core::spotify::RETURN.into()));
+                    l.field(tr("3. Its Client ID"), tr("From the settings of the app"), Field::Spotify, "Client ID");
+                    let state = match a {
+                        Access::Asking => tr("Go on in the browser"),
+                        Access::Failed => tr("That did not work"),
+                        _ => "",
+                    };
+                    l.button(tr("4. Sign in"), state, tr("Connect"), Act::Spotify(true));
+                }
             }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
