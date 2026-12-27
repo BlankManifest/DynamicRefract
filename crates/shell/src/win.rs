@@ -124,7 +124,7 @@ pub fn text_cursor(on: bool) {
 }
 
 fn call_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
+    unsafe { RegisterWindowMessageW(w!("DynamicRefractCall")) }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -283,8 +283,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-pub const CLASS: PCWSTR = w!("SmoothShell");
-const HOST: PCWSTR = w!("SmoothShellHost");
+pub const CLASS: PCWSTR = w!("DynamicRefractShell");
+const HOST: PCWSTR = w!("DynamicRefractHost");
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -485,6 +485,23 @@ pub fn cancel_ime(h: isize) {
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there() -> bool {
     unsafe { FindWindowW(HOST, &home()).is_ok() }
+}
+/// The window by which a running copy of the original can be spoken to.
+fn origin() -> Option<HWND> {
+    let dir = smooth_platform::util::origin_dir()?;
+    unsafe { FindWindowW(w!("SmoothShellHost"), &HSTRING::from(dir.as_os_str())).ok() }
+}
+pub fn origin_there() -> bool {
+    origin().is_some()
+}
+/// Ask the original to leave, as its own `--quit` does.
+pub fn quit_origin() -> Option<u32> {
+    unsafe {
+        let h = origin()?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        PostMessageW(Some(h), RegisterWindowMessageW(w!("SmoothShellCall")), WPARAM(Call::Quit as usize), LPARAM(0)).ok().map(|_| pid)
+    }
 }
 /// Send a request to the instance that is already running.
 pub fn call(c: Call) -> Option<u32> {

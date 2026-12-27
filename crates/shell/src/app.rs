@@ -47,6 +47,8 @@ pub enum Tick {
     Cover,
     /// The Start menu of Windows has made room for ours.
     Start,
+    /// The original was started and takes our place.
+    Origin,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -202,6 +204,8 @@ pub struct App {
     pub covered: Vec<isize>,
     /// Since when the Start menu of Windows is closing to make room for ours.
     replaced: Option<Instant>,
+    /// How often we have looked whether the original has the taskbar.
+    origin: u32,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -313,6 +317,7 @@ impl App {
             tray_menu: None,
             covered: vec![],
             replaced: None,
+            origin: 0,
             reached: vec![],
             revealed: None,
             game: false,
@@ -626,6 +631,7 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Origin => self.make_way(),
             Tick::Start => {
                 self.replaced = None;
                 if !self.game && !wins::native_start(wins::foreground()) {
@@ -1018,6 +1024,12 @@ impl App {
                     self.instead_of_bubble();
                 }
             }
+            Msg::Windows(wins::Change::Origin) => {
+                if !self.run.trial && !self.waiting(Tick::Origin) {
+                    self.origin = 0;
+                    self.after(Tick::Origin, 700);
+                }
+            }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1348,6 +1360,19 @@ impl App {
         } else {
             keys::stop();
         }
+    }
+    /// The user has started the original. Two cannot stand in for one taskbar, so the later one has it.
+    fn make_way(&mut self) {
+        let Some(dir) = util::origin_dir().filter(|_| crate::win::origin_there()) else { return };
+        // It looks at the taskbar before it hides it, and saw what we had made of it.
+        self.origin += 1;
+        if !taskbar::hidden_by(&dir) && self.origin < 6 {
+            return self.after(Tick::Origin, 500);
+        }
+        if taskbar::hidden_by(&dir) {
+            taskbar::pass_on(&util::data_dir(), &dir);
+        }
+        self.quit();
     }
     /// The Start menu of Windows came up although the key is ours: a program running as administrator keeps its keys to
     /// itself, and a busy Windows may pass us over, or drop our hook without a word. Ours takes its place.
@@ -2121,8 +2146,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("DynamicRefract is now {}").replace("{}", &own), tr("Click to see what is new")),
+            Some(News::Failed(v)) => self.say_update(&tr("DynamicRefract {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
         }
     }
@@ -2167,7 +2192,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&tr("DynamicRefract {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.

@@ -3,7 +3,7 @@
 //! Before anything is hidden the original state is written to a file. As long as that file
 //! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
 use crate::util::data_dir;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
@@ -15,8 +15,18 @@ use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const NOTE: &str = "taskbar.txt";
 fn note() -> PathBuf {
-    data_dir().join("taskbar.txt")
+    data_dir().join(NOTE)
+}
+/// How the taskbar was before the first of two programs hid it, passed on to the one that hides it now. The one that
+/// leaves then has nothing to put back.
+pub fn pass_on(from: &Path, to: &Path) -> bool {
+    let (from, to) = (from.join(NOTE), to.join(NOTE));
+    from.exists() && to.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::rename(from, to).is_ok()
+}
+pub fn hidden_by(dir: &Path) -> bool {
+    dir.join(NOTE).exists()
 }
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
@@ -342,6 +352,20 @@ mod tests {
             assert_eq!(String::from_utf16_lossy(&name[..n]), "#32770");
             PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
         }
+    }
+    #[test]
+    fn the_first_state_is_what_is_passed_on() {
+        let dir = std::env::temp_dir().join(format!("smooth-pass-{}", std::process::id()));
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        assert!(!pass_on(&a, &b), "nothing is hidden");
+        std::fs::write(a.join(NOTE), "0").unwrap();
+        assert!(pass_on(&a, &b) && !hidden_by(&a) && hidden_by(&b));
+        // The other one found it hidden already, which is not how the user had it.
+        std::fs::write(a.join(NOTE), "1").unwrap();
+        assert!(pass_on(&b, &a));
+        assert_eq!(std::fs::read_to_string(a.join(NOTE)).unwrap(), "0");
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn nobody_waits_for_an_explorer_that_does_not_answer() {

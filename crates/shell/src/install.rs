@@ -3,14 +3,14 @@
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
-use smooth_core::APP;
+use smooth_core::{APP, ORIGIN};
 use smooth_platform::{apps, taskbar, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use windows::core::{w, Error, HSTRING};
+use windows::core::{Error, HSTRING};
 use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
@@ -22,7 +22,9 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DynamicRefract";
+
+const FILE: &str = "DynamicRefract.exe";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -38,6 +40,8 @@ pub fn autostart() -> bool {
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
     if on {
+        // Only one of the two can be there when Windows starts.
+        util::reg_delete(HKEY_CURRENT_USER, RUN, ORIGIN);
         util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
     } else {
         util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
@@ -45,14 +49,43 @@ pub fn set_autostart(on: bool) -> Done {
     }
 }
 
+/// The first start: everything is as it was in the original, which keeps what it has.
+pub fn move_in() {
+    let to = util::data_dir();
+    let Some(from) = util::origin_dir().filter(|d| d.join(SETTINGS).is_file() && !to.join(SETTINGS).exists()) else { return };
+    // The settings come last: once they are there, all of it is.
+    if copy_all(&from, &to).and_then(|_| std::fs::copy(from.join(SETTINGS), to.join(SETTINGS))).is_err() {
+        return;
+    }
+    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, ORIGIN).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
+    if !off && util::reg_text(HKEY_CURRENT_USER, RUN, ORIGIN).is_some() {
+        let _ = set_autostart(true);
+    }
+}
+const SETTINGS: &str = "config.toml";
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let name = e.file_name();
+        if e.file_type()?.is_dir() {
+            copy_all(&e.path(), &to.join(&name))?;
+        } else if ![SETTINGS, "taskbar.txt", "update.json", "crash.txt"].iter().any(|n| name == *n) {
+            // What it is just writing may be gone again.
+            let _ = std::fs::copy(e.path(), to.join(&name));
+        }
+    }
+    Ok(())
+}
+
 fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Smooth")
+    folder("LOCALAPPDATA", r"Programs\DynamicRefract")
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\DynamicRefract.lnk")
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -64,14 +97,14 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth is still running")))
+    Err(wrong(tr("DynamicRefract is still running")))
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth.exe"));
+    let (from, to) = (exe(), home().join(FILE));
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
@@ -105,7 +138,7 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("smooth.exe");
+    let to = home().join(FILE);
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
     }
@@ -117,10 +150,10 @@ pub fn refresh() {
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
     let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if ask(tr("Remove DynamicRefract from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth.exe");
+    let to = home().join(FILE);
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
@@ -141,7 +174,7 @@ pub fn uninstall() -> Done {
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("DynamicRefract has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -159,7 +192,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), &HSTRING::from(APP), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -297,9 +330,23 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, copy_all};
     use std::path::Path;
 
+    #[test]
+    fn moving_in_takes_all_but_the_state_of_the_taskbar() {
+        let dir = std::env::temp_dir().join(format!("smooth-move-{}", std::process::id()));
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        std::fs::create_dir_all(a.join("calendars")).unwrap();
+        for f in ["config.toml", "stash.json", "taskbar.txt", "update.json", "calendars/1.ics"] {
+            std::fs::write(a.join(f), f).unwrap();
+        }
+        copy_all(&a, &b).unwrap();
+        for (f, there) in [("config.toml", false), ("stash.json", true), ("taskbar.txt", false), ("update.json", false), ("calendars/1.ics", true)] {
+            assert_eq!((b.join(f).exists(), a.join(f).exists()), (there, true), "{f}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     #[test]
     fn knows_which_copy_a_status_line_runs() {
         assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));

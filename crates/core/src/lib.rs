@@ -26,4 +26,6 @@ pub mod usage;
 pub use smooth_shapes::{color, geom, rect, Rect};
 
 /// The one place the product name lives.
-pub const APP: &str = "Smooth";
+pub const APP: &str = "DynamicRefract";
+/// The program this one was made from. Both can be on one computer, but only one at a time can stand in for the taskbar.
+pub const ORIGIN: &str = "Smooth";

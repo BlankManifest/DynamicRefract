@@ -4,11 +4,11 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth.ico")
         .set_manifest_file("res/smooth.manifest")
-        .set("ProductName", "Smooth")
-        .set("FileDescription", "Smooth")
+        .set("ProductName", "DynamicRefract")
+        .set("FileDescription", "DynamicRefract")
         .set("CompanyName", "Smooth contributors")
-        .set("OriginalFilename", "smooth.exe")
-        .set("InternalName", "smooth")
+        .set("OriginalFilename", "DynamicRefract.exe")
+        .set("InternalName", "DynamicRefract")
         .set("LegalCopyright", "Smooth contributors, GPL-3.0");
     if let Err(e) = r.compile() {
         // The program works without it, for those who build without the resource compiler.

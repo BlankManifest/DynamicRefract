@@ -35,13 +35,19 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\DynamicRefract`, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    local().join(smooth_core::APP)
+}
+fn local() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+/// Where the original keeps its things. A copy with a folder of its own has nothing to do with it.
+pub fn origin_dir() -> Option<PathBuf> {
+    std::env::var_os("SMOOTH_HOME").is_none().then(|| local().join(smooth_core::ORIGIN))
 }
 
 pub fn now() -> i64 {

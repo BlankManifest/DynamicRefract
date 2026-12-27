@@ -1,7 +1,9 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
+use crate::win;
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 use windows::core::HSTRING;
@@ -71,18 +73,49 @@ pub fn watch(pid: u32) {
     }
 }
 
-/// Each data folder has its own instance.
-fn name() -> HSTRING {
-    let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+/// Each data folder has its own instance. The original names them the same way.
+fn name(dir: &Path) -> HSTRING {
+    let id = dir.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
 }
+fn runs(dir: &Path) -> bool {
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name(dir)).map(|m| CloseHandle(m)).is_ok() }
+}
+/// Is there anybody to look after the taskbar?
 fn running() -> bool {
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }
+    runs(&util::data_dir()) || util::origin_dir().is_some_and(|d| runs(&d))
+}
+/// Take the place of the original, if it is running.
+pub fn replace_origin() {
+    let Some(dir) = util::origin_dir().filter(|d| runs(d)) else { return };
+    // Its guard gives the taskbar back unless another copy is there. So for a while it looks as if there was one.
+    let held = unsafe { CreateMutexW(None, false, &name(&dir)) }.map(|m| m.0 as isize);
+    let since = std::time::Instant::now();
+    while since.elapsed() < Duration::from_secs(5) {
+        if let Some(pid) = win::quit_origin() {
+            if !ended(pid, Duration::from_secs(8)) {
+                smooth_platform::wins::end(pid);
+                ended(pid, Duration::from_secs(2));
+            }
+            break;
+        }
+        // It may just be starting.
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if taskbar::hidden_by(&dir) {
+        taskbar::pass_on(&dir, &util::data_dir());
+    }
+    if let Ok(m) = held {
+        util::thread("original", move || {
+            std::thread::sleep(Duration::from_secs(10));
+            let _ = unsafe { CloseHandle(HANDLE(m as _)) };
+        });
+    }
 }
 /// `true` when this is the only instance using this data folder.
 pub fn alone() -> bool {
     unsafe {
-        let Ok(m) = CreateMutexW(None, false, &name()) else { return false };
+        let Ok(m) = CreateMutexW(None, false, &name(&util::data_dir())) else { return false };
         // Kept open until the process ends, but not if it belongs to somebody else: it would outlive them.
         let ours = GetLastError() != ERROR_ALREADY_EXISTS;
         if !ours {
