@@ -451,6 +451,18 @@ fn is_shell_overlay(class: &str, exe: &str) -> bool {
         || name.eq_ignore_ascii_case("ShellExperienceHost")
 }
 
+/// Whether `h` is the Start menu of Windows, or its search.
+pub fn native_start(h: isize) -> bool {
+    // Asked of every window that comes to the front, so the cheap question first.
+    if h == 0 || class(hwnd(h)) != "Windows.UI.Core.CoreWindow" {
+        return false;
+    }
+    let mut p = 0;
+    unsafe { GetWindowThreadProcessId(hwnd(h), Some(&mut p)) };
+    let name = file_stem(&process_path(p).unwrap_or_default());
+    ["StartMenuExperienceHost", "SearchHost", "SearchApp"].iter().any(|n| name.eq_ignore_ascii_case(n))
+}
+
 /// Whether `h` belongs to a native Windows shell overlay (Start menu, Search, Task View, etc.).
 pub fn shell_overlay(h: isize) -> bool {
     if h == 0 {

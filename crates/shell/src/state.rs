@@ -653,8 +653,8 @@ impl State {
     pub fn grown(&self) -> Option<What> {
         match self.pill() {
             Pill::Shot => Some(What::Shot),
-            Pill::Toast if self.toast.as_ref().is_some_and(|t| t.to == To::Sender && !t.note.aumid.is_empty()) => Some(What::Note),
-            Pill::Media => Some(What::Player),
+            Pill::Toast if self.cfg.alerts.grow && self.toast.as_ref().is_some_and(|t| t.to == To::Sender && !t.note.aumid.is_empty()) => Some(What::Note),
+            Pill::Media if self.cfg.home.grow => Some(What::Player),
             _ => None,
         }
     }
@@ -701,6 +701,9 @@ impl State {
     }
     /// The notifications of each app, the app that wrote last first.
     pub fn heaps(&self) -> Vec<Vec<&os::notify::Note>> {
+        if !self.cfg.alerts.by_app {
+            return self.notes.iter().map(|n| vec![n]).collect();
+        }
         smooth_core::turns::heaps(self.notes.iter().map(heap)).into_iter().map(|h| h.into_iter().map(|i| &self.notes[i]).collect()).collect()
     }
 }

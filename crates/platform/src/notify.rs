@@ -200,7 +200,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             // Leave out the ones the user got rid of, so a closed panel stays cleared.
             now.retain(|n| !gone.contains(&n.id));
-            now.sort_by_key(|n| std::cmp::Reverse(n.at));
+            // The time is only known to the second.
+            now.sort_by_key(|n| std::cmp::Reverse((n.at, n.id)));
             let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
             // What was there before we started is not news.
             let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());

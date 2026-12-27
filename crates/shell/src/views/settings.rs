@@ -294,6 +294,8 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.section(tr("Music"));
+            l.toggle(tr("Grow when pointed at"), tr("The pill turns into a player"), cfg.home.grow, |c| c.home.grow ^= true);
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -316,6 +318,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
+            l.pick(tr("Lines of text"), "", picks!(cfg.alerts.lines, alerts.lines; "1" => 1, "2" => 2, "3" => 3));
+            l.toggle(tr("Grow when pointed at"), tr("The pill shows the whole message, with buttons"), cfg.alerts.grow, |c| c.alerts.grow ^= true);
+            l.toggle(tr("Group by app"), "", cfg.alerts.by_app, |c| c.alerts.by_app ^= true);
+            l.toggle(tr("Count new ones on the bar"), "", cfg.alerts.count, |c| c.alerts.count ^= true);
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
             l.section("T3 Code");
@@ -337,6 +343,9 @@ fn rows(l: &mut List, p: Page) {
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
             l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+N, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            if cfg.general.win_key {
+                l.toggle(tr("Fast typing"), tr("A letter pressed before the Windows key is up starts a search"), cfg.general.quick_type, |c| c.general.quick_type ^= true);
+            }
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(

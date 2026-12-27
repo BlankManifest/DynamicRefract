@@ -45,6 +45,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// The Start menu of Windows has made room for ours.
+    Start,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -198,6 +200,8 @@ pub struct App {
     // The world outside.
     /// Screens covered by something that is full screen, and those where a window reaches the bar.
     pub covered: Vec<isize>,
+    /// Since when the Start menu of Windows is closing to make room for ours.
+    replaced: Option<Instant>,
     reached: Vec<isize>,
     /// The screen where the pointer called the bar back.
     pub revealed: Option<isize>,
@@ -308,6 +312,7 @@ impl App {
             active: false,
             tray_menu: None,
             covered: vec![],
+            replaced: None,
             reached: vec![],
             revealed: None,
             game: false,
@@ -621,6 +626,13 @@ impl App {
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
+            Tick::Start => {
+                self.replaced = None;
+                if !self.game && !wins::native_start(wins::foreground()) {
+                    let here = self.here();
+                    self.open(What::Start, Some(here), None);
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -994,6 +1006,7 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                self.instead_of_start();
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1322,6 +1335,7 @@ impl App {
         let win_only = !self.run.trial && self.game && g.win_key;
         keys::WIN_ONLY.store(win_only, Relaxed);
         keys::WIN.store(on && g.win_key, Relaxed);
+        keys::QUICK.store(on && g.win_key && g.quick_type, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
         keys::VOLUME.store(on && g.media_keys, Relaxed);
@@ -1333,6 +1347,26 @@ impl App {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
+        }
+    }
+    /// The Start menu of Windows came up although the key is ours: a program running as administrator keeps its keys to
+    /// itself, and a busy Windows may pass us over, or drop our hook without a word. Ours takes its place.
+    fn instead_of_start(&mut self) {
+        if !self.st.cfg.general.win_key || self.run.trial || self.run.hands_off || self.game {
+            return;
+        }
+        let just = self.replaced.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        if !wins::native_start(wins::foreground()) {
+            // Theirs is gone, and only now does Windows let another window have the keyboard. It gives it back to the
+            // one before a moment later, so not at once.
+            if just {
+                self.later(Tick::Start, 50);
+            }
+        } else if !just {
+            self.replaced = Some(Instant::now());
+            keys::stop();
+            self.take_keys();
+            keys::escape();
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.

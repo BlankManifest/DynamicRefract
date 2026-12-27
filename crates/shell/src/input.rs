@@ -1048,6 +1048,13 @@ impl App {
         };
         match k {
             Key::Win => toggle(self, What::Start, true),
+            Key::Find(k) => {
+                toggle(self, What::Start, true);
+                if let Some(c) = keys::letter(k).filter(|_| self.panel() == Some(&What::Start)) {
+                    self.key_used = false;
+                    self.typed(c);
+                }
+            }
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),

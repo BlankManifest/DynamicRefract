@@ -13,6 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Key {
     /// The Windows key on its own.
     Win,
+    /// Win, and the first letter of a search was down before Win was up.
+    Find(u16),
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
     Quick,
@@ -40,6 +42,8 @@ pub enum Key {
 /// Handle standalone Win while leaving Win combinations to Windows.
 pub static WIN_ONLY: AtomicBool = AtomicBool::new(false);
 pub static WIN: AtomicBool = AtomicBool::new(false);
+/// Tell a shortcut from a search that is typed in a hurry.
+pub static QUICK: AtomicBool = AtomicBool::new(false);
 pub static ALT_TAB: AtomicBool = AtomicBool::new(false);
 pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
@@ -80,7 +84,15 @@ struct Machine {
     down: [bool; 256],
     /// Keys whose press never got to Windows.
     eaten: [bool; 256],
+    /// A letter right after Win. Which of the two is let go first says what was meant.
+    held_back: Option<u16>,
+    /// What to press for the user now: the key, and whether it goes up.
+    send: Vec<(u16, bool)>,
 }
+/// A letter that comes later than this after Win is a shortcut, in milliseconds.
+const HURRY: u32 = 200;
+/// And so is one that is held this long.
+const UNDECIDED: u32 = 120;
 impl Default for Machine {
     fn default() -> Self {
         Self {
@@ -97,6 +109,8 @@ impl Default for Machine {
             hidden: false,
             down: [false; 256],
             eaten: [false; 256],
+            held_back: None,
+            send: vec![],
         }
     }
 }
@@ -114,6 +128,7 @@ struct On {
     volume: bool,
     clips: bool,
     notes: bool,
+    quick: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -178,6 +193,9 @@ impl Machine {
                 self.by_hand = !injected;
             }
         }
+        if let Some(v) = self.hurry(vk, down, on, now) {
+            return v;
+        }
         let was = std::mem::replace(&mut self.down[i], down);
         let mut out = self.decide(vk, down, was, on, now);
         if !down {
@@ -188,6 +206,57 @@ impl Machine {
             self.eaten[i] = true;
         }
         out
+    }
+    /// Whoever types in a hurry has the first letter of the search down before Win is up, and would get Win+W instead.
+    /// So that letter waits: if Win goes first it belongs to the search, otherwise it was a shortcut.
+    fn hurry(&mut self, vk: u16, down: bool, on: &On, now: u32) -> Option<Verdict> {
+        let v = VIRTUAL_KEY(vk);
+        let i = vk as usize & 255;
+        let wait = Verdict { swallow: true, ..Default::default() };
+        let Some(first) = self.held_back else {
+            // Win+L is left alone: Windows takes it only from a real keyboard.
+            let letter = (VK_A.0..=VK_Z.0).contains(&vk) && v != VK_L;
+            let bare = self.win && !self.hidden && !self.used && !self.kept && !self.with && !self.alt && !self.shift;
+            if !(on.quick && letter && down && !self.down[i] && bare && now.wrapping_sub(self.win_at) < HURRY) {
+                return None;
+            }
+            self.held_back = Some(vk);
+            (self.down[i], self.eaten[i]) = (true, true);
+            return Some(wait);
+        };
+        match v {
+            // `decide` makes a search of it.
+            VK_LWIN | VK_RWIN | VK_LMENU | VK_RMENU | VK_MENU | VK_LSHIFT | VK_RSHIFT | VK_SHIFT | VK_LCONTROL | VK_RCONTROL | VK_CONTROL => None,
+            _ if vk == first && down => Some(wait),
+            _ if vk == first => {
+                let v = self.shortcut(on, now);
+                if self.eaten[i] {
+                    self.eaten[i] = false;
+                } else {
+                    self.send.push((vk, true));
+                }
+                self.down[i] = false;
+                Some(Verdict { swallow: true, ..v })
+            }
+            // It comes after the one that waited.
+            _ if down => {
+                let v = self.shortcut(on, now);
+                self.send.push((vk, false));
+                (self.down[i], self.eaten[i]) = (true, false);
+                Some(Verdict { swallow: true, ..v })
+            }
+            _ => None,
+        }
+    }
+    /// The letter that waits is part of a shortcut.
+    fn shortcut(&mut self, on: &On, now: u32) -> Verdict {
+        let Some(vk) = self.held_back.take() else { return Verdict::default() };
+        let v = self.decide(vk, true, false, on, now);
+        self.eaten[vk as usize & 255] = v.swallow;
+        if !v.swallow {
+            self.send.push((vk, false));
+        }
+        v
     }
     fn decide(&mut self, vk: u16, down: bool, was: bool, on: &On, now: u32) -> Verdict {
         let v = VIRTUAL_KEY(vk);
@@ -207,11 +276,12 @@ impl Machine {
                 } else if !self.down[VK_LWIN.0 as usize] && !self.down[VK_RWIN.0 as usize] {
                     self.win_async = false;
                     let active = std::mem::replace(&mut self.win, false);
+                    let first = self.held_back.take();
                     if active && !self.used && (on.win || on.win_only || self.kept) {
                         // Again, for those who hold Win back and give it to Windows only after the other key.
                         out.mask = true;
                         if !self.kept && !self.with {
-                            out.key = Some(Key::Win);
+                            out.key = Some(first.map_or(Key::Win, Key::Find));
                         }
                     }
                 }
@@ -338,6 +408,75 @@ pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
+impl On {
+    fn now(deaf: bool) -> On {
+        On {
+            win_only: WIN_ONLY.load(Relaxed),
+            win: WIN.load(Relaxed),
+            alt_tab: ALT_TAB.load(Relaxed),
+            volume: VOLUME.load(Relaxed),
+            clips: CLIPS.load(Relaxed),
+            notes: NOTES.load(Relaxed),
+            quick: QUICK.load(Relaxed),
+            switching: SWITCHING.load(Relaxed),
+            deaf,
+        }
+    }
+}
+fn send(keys: &[(u16, bool)]) {
+    let keys: Vec<INPUT> = keys.iter().map(|k| press(VIRTUAL_KEY(k.0), k.1)).collect();
+    if !keys.is_empty() {
+        unsafe {
+            SendInput(&keys, size_of::<INPUT>() as i32);
+        }
+    }
+}
+/// Close whatever closes on Esc.
+pub fn escape() {
+    send(&[(VK_ESCAPE.0, false), (VK_ESCAPE.0, true)]);
+}
+/// What a letter key types, without Shift.
+pub fn letter(vk: u16) -> Option<char> {
+    let c = unsafe { MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_CHAR, Some(GetKeyboardLayout(0))) };
+    // The highest bit marks a dead key.
+    (c & 0x8000_0000 == 0).then(|| char::from_u32(c)).flatten().filter(|c| c.is_alphanumeric()).and_then(|c| c.to_lowercase().next())
+}
+/// Windows has just seen Win go down.
+const PRESSED: u32 = WM_APP + 1;
+/// Messages the thread of the hook sends to itself.
+fn later(m: &MSG, timer: &mut usize) {
+    unsafe {
+        match m.message {
+            // While it is still down, a key without a meaning makes it part of a shortcut for Windows. Then its Start stays
+            // closed even if the release gets to Windows without us, as it does when the computer is very busy.
+            PRESSED => {
+                let (held, waits) = STATE.with_borrow(|(m, _)| (m.win && !m.hidden, m.held_back.is_some()));
+                if waits {
+                    *timer = SetTimer(None, *timer, UNDECIDED, None);
+                } else if held {
+                    mask_key();
+                }
+            }
+            WM_TIMER => {
+                let _ = KillTimer(None, *timer);
+                *timer = 0;
+                let (v, keys) = STATE.with_borrow_mut(|(m, post)| {
+                    let v = m.shortcut(&On::now(false), GetTickCount64() as u32);
+                    if let (Some(k), Some(p)) = (v.key, post.as_ref()) {
+                        p(k);
+                    }
+                    (v, std::mem::take(&mut m.send))
+                });
+                if v.mask {
+                    mask_key();
+                }
+                send(&keys);
+            }
+            _ => {}
+        }
+    }
+}
+
 unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if code == HC_ACTION as i32 {
@@ -345,18 +484,11 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             if k.dwExtraInfo != OURS {
                 let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
                 let injected = k.flags.contains(LLKHF_INJECTED);
-                let on = On {
-                    win_only: WIN_ONLY.load(Relaxed),
-                    win: WIN.load(Relaxed),
-                    alt_tab: ALT_TAB.load(Relaxed),
-                    volume: VOLUME.load(Relaxed),
-                    clips: CLIPS.load(Relaxed),
-                    notes: NOTES.load(Relaxed),
-                    switching: SWITCHING.load(Relaxed),
-                    // Tried out before it matters: once Windows has seen Win it is too late.
-                    deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
-                };
-                let v = STATE.with_borrow_mut(|(m, post)| {
+                // Tried out before it matters: once Windows has seen Win it is too late.
+                let win = matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN);
+                let on = On::now(down && win && !mask_key());
+                let (v, keys, again) = STATE.with_borrow_mut(|(m, post)| {
+                    let before = (m.win, m.held_back);
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
@@ -381,10 +513,15 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         }
                         p(key);
                     }
-                    v
+                    let again = m.win && !before.0 && (on.win || on.win_only) || m.held_back.is_some() && before.1.is_none();
+                    (v, std::mem::take(&mut m.send), again)
                 });
                 if v.mask {
                     mask_key();
+                }
+                send(&keys);
+                if again {
+                    let _ = PostThreadMessageW(GetCurrentThreadId(), PRESSED, WPARAM(0), LPARAM(0));
                 }
                 if v.swallow {
                     return LRESULT(1);
@@ -408,7 +545,10 @@ pub fn start(post: Post<Key>) {
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        let mut timer = 0;
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            later(&m, &mut timer);
+        }
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
@@ -436,7 +576,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, quick: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -451,6 +591,51 @@ mod tests {
         assert!(v.iter().all(|v| !v.swallow));
     }
     #[test]
+    fn a_search_typed_in_a_hurry() {
+        let on = On { quick: true, ..ALL };
+        // W is down before Win is up, and neither Windows nor Win+S and the like hear of it.
+        for k in [VK_W.0, VK_S.0, VK_C.0, VK_N.0] {
+            let mut m = Machine::default();
+            let v = run(&mut m, &on, &[(LWIN, true), (k, true), (k, true), (LWIN, false), (k, false), (k, true), (k, false)]);
+            assert!(v[1].swallow && v[2].swallow && v[1].key.is_none());
+            assert_eq!(v[3], Verdict { swallow: false, mask: true, key: Some(Key::Find(k)) });
+            assert!(v[4].swallow && !v[5].swallow && !v[6].swallow, "the next one is typed");
+            assert!(m.send.is_empty());
+        }
+    }
+    #[test]
+    fn a_shortcut_in_a_hurry_is_still_one() {
+        let on = On { quick: true, ..ALL };
+        // Win+E belongs to Windows, which gets both of its keys a little later.
+        let mut m = Machine::default();
+        let v = run(&mut m, &on, &[(LWIN, true), (VK_E.0, true), (VK_E.0, false), (LWIN, false)]);
+        assert!(v[1].swallow && v[2].swallow);
+        assert_eq!((std::mem::take(&mut m.send), &v[3]), (vec![(VK_E.0, false), (VK_E.0, true)], &Verdict::default()));
+        // Win+A is ours.
+        let v = run(&mut m, &on, &[(LWIN, true), (VK_A.0, true), (VK_A.0, false), (LWIN, false)]);
+        assert_eq!((v[2].key, v[3].key, m.send.len()), (Some(Key::Quick), None, 0));
+        // Held until the time is up: then it goes down at once, and its own release ends it.
+        run(&mut m, &on, &[(LWIN, true), (VK_E.0, true)]);
+        assert_eq!(m.shortcut(&on, 0), Verdict::default());
+        assert_eq!(std::mem::take(&mut m.send), [(VK_E.0, false)]);
+        assert!(run(&mut m, &on, &[(VK_E.0, false), (LWIN, false)]).iter().all(|v| *v == Verdict::default()));
+        // Two letters while Win is held keep their order.
+        run(&mut m, &on, &[(LWIN, true), (VK_E.0, true), (VK_D.0, true)]);
+        assert_eq!(std::mem::take(&mut m.send), [(VK_E.0, false), (VK_D.0, false)]);
+        assert!(run(&mut m, &on, &[(VK_E.0, false), (VK_D.0, false), (LWIN, false)]).iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn who_takes_their_time_waits_for_nothing() {
+        let on = On { quick: true, ..ALL };
+        let mut m = Machine::default();
+        m.step(LWIN, true, &on, 1000, false);
+        assert_eq!(m.step(VK_E.0, true, &on, 1000 + HURRY, false), Verdict::default());
+        // Nor does Win+L, nor Win+Shift+S.
+        for keys in [&[(LWIN, true), (VK_L.0, true)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (VK_S.0, true)]] {
+            assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
     fn windows_shortcuts_stay_with_windows() {
         // Win+E, Win+Shift+S
         for keys in [&[(LWIN, true), (0x45, true), (0x45, false), (LWIN, false)][..], &[(LWIN, true), (VK_LSHIFT.0, true), (0x53, true), (0x53, false), (VK_LSHIFT.0, false), (LWIN, false)]] {
@@ -459,7 +644,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, quick: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -508,7 +693,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, quick: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

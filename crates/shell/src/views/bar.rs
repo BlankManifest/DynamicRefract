@@ -62,13 +62,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 46.0 + 16.0 * st.toast.as_ref().map_or(1, |t| toast_lines(&t.note)) as f32,
+        Pill::Toast => 46.0 + 16.0 * st.toast.as_ref().map_or(1, |t| toast_lines(st, &t.note)) as f32,
         _ => PILL_H,
     }
 }
 /// How many lines the pill gives the words of a notification. The rest shows when it is pointed at.
-fn toast_lines(n: &smooth_platform::notify::Note) -> usize {
-    n.body.chars().count().div_ceil(46).clamp(1, 3)
+fn toast_lines(st: &State, n: &smooth_platform::notify::Note) -> usize {
+    n.body.chars().count().div_ceil(46).clamp(1, st.cfg.alerts.lines.clamp(1, 3) as usize)
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
@@ -314,7 +314,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
-            if !st.fresh.is_empty() && st.cfg.home.notifications {
+            if !st.fresh.is_empty() && st.cfg.home.notifications && st.cfg.alerts.count {
                 let n = st.fresh.len().to_string();
                 chunk(f, tr("Notifications"), n.clone(), Act::Notes, &mut |f| {
                     f.icon(g::BELL, 14.0, c.accent);
@@ -674,7 +674,7 @@ fn pill(f: &mut Flow, st: &State) {
             let body = n.body.replace('\n', " · ");
             let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
             f.add(w, |ui, r| {
-                let lines = toast_lines(n);
+                let lines = toast_lines(st, n);
                 let words = if body.is_empty() { &n.app } else { &body };
                 let most = 16.0 * lines as f32 + 2.0;
                 let tall = if lines > 1 { ui.p.height(words, 12.5, 400, r.w).min(most) } else { most };

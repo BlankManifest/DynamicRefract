@@ -155,6 +155,8 @@ pub struct General {
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
+    /// A letter pressed before Win is up starts a search.
+    pub quick_type: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
     pub clock: Clock,
@@ -236,6 +238,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// The pill turns into a player when it is pointed at.
+    pub grow: bool,
     pub focus_minutes: i64,
 }
 
@@ -267,6 +271,14 @@ pub struct Alerts {
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
+    /// The pill shows the whole notification when it is pointed at.
+    pub grow: bool,
+    /// One heap for each app in the list.
+    pub by_app: bool,
+    /// Say on the bar how many are new.
+    pub count: bool,
+    /// So many lines of a notification fit in the pill, 1 to 3.
+    pub lines: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -312,6 +324,7 @@ impl Default for General {
             win_key: true,
             alt_tab: true,
             media_keys: true,
+            quick_type: true,
             clips_key: true,
             clock: Clock::Auto,
             week_starts_monday: true,
@@ -361,7 +374,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, grow: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -376,7 +389,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![], grow: true, by_app: true, count: true, lines: 3 }
     }
 }
 impl Default for Games {
