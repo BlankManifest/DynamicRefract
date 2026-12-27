@@ -53,6 +53,7 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    DragOverApp,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -240,6 +241,9 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    pub recent_windows: smooth_core::tasks::RecentWindows,
+    /// Input window and app under an external drag, kept until the pointer leaves.
+    pub drag_target: Option<(isize, String)>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
     pub flight: Option<crate::clips::Flight>,
@@ -358,6 +362,8 @@ impl App {
             tray_click: None,
             starting: vec![],
             switch_all: vec![],
+            recent_windows: Default::default(),
+            drag_target: None,
             pasting: None,
             flight: None,
             shots: Default::default(),
@@ -672,6 +678,7 @@ impl App {
                 }
             }
             Tick::Tip => self.show_tip(),
+            Tick::DragOverApp => self.raise_drag_target(),
             Tick::Unhover => {
                 if self.soft && self.lingers() {
                     // Nothing tells when the pointer moves on from here, as it is not on our glass.
@@ -974,6 +981,9 @@ impl App {
         let h = wins::root_owner(wins::foreground());
         if self.screens.iter().any(|s| s.input == h) || h == 0 {
             return;
+        }
+        if let Some(w) = self.st.wins.iter().find(|w| w.hwnd == h) {
+            self.recent_windows.activate((h, w.pid));
         }
         if self.st.active != h {
             self.screen_time();
@@ -1351,6 +1361,8 @@ impl App {
         }
     }
     fn build(&mut self) -> Result<()> {
+        self.cancel(Tick::DragOverApp);
+        self.drag_target = None;
         self.screens.clear();
         for m in self.monitors() {
             self.screens.push(Overlay::new(&self.gfx, &self.st, &m)?);
@@ -1623,6 +1635,7 @@ impl App {
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
         }
+        self.recent_windows.retain(|h, pid| list.iter().any(|w| w.hwnd == h && w.pid == pid));
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
