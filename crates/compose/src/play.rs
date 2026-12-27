@@ -1,6 +1,6 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, go, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, go, put, scale, single, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -24,20 +24,37 @@ pub struct Away {
 /// happens inside, so neither has to know about the other.
 pub struct Carrier {
     pub visual: ContainerVisual,
+    /// `x`, `y` and `s`: how far it is from its place, and its size. Both sides follow the one number. Moved side by
+    /// side they can part: once the width was left where it had set out, while the height arrived.
+    way: CompositionPropertySet,
     /// From when on nothing of it can be seen.
     gone: Cell<Option<Instant>>,
+    /// By when it is surely where it belongs.
+    there: Cell<Option<Instant>>,
 }
+/// By then any spring has come to rest.
+const REST: Duration = Duration::from_millis(1200);
 
 impl Carrier {
     pub fn new(gfx: &Gfx, glass: &Glass) -> Result<Carrier> {
         let visual = gfx.compositor.CreateContainerVisual()?;
         visual.Children()?.InsertAtTop(&glass.root)?;
         glass.rest(&visual.cast()?)?;
-        Ok(Carrier { visual, gone: Cell::new(None) })
+        let way = gfx.compositor.CreatePropertySet()?;
+        for (n, v) in [(h!("x"), 0.0), (h!("y"), 0.0), (h!("s"), 1.0)] {
+            way.InsertScalar(n, v)?;
+        }
+        for (what, how) in [(h!("Offset"), h!("Vector3(w.x, w.y, 0)")), (h!("Scale"), h!("Vector3(w.s, w.s, 1)"))] {
+            let e = gfx.compositor.CreateExpressionAnimationWithExpression(how)?;
+            e.SetReferenceParameter(h!("w"), &way)?;
+            visual.StartAnimation(what, &e)?;
+        }
+        Ok(Carrier { visual, way, gone: Cell::new(None), there: Cell::new(None) })
     }
     /// Out of sight, at once.
     pub fn stow(&self) -> Result<()> {
         self.gone.set(Some(Instant::now()));
+        self.there.set(None);
         fade(&self.visual, None, 0.0, Duration::ZERO, Duration::ZERO)
     }
     /// Come from there to where it belongs. If it has not quite left yet, it just turns around.
@@ -45,17 +62,32 @@ impl Carrier {
         let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
         let start = |v| hidden.then_some(v);
         let after = if hidden { after } else { Duration::ZERO };
-        go(&self.visual, h!("Offset.X"), start(from.x), 0.0, on, after)?;
-        go(&self.visual, h!("Offset.Y"), start(from.y), 0.0, on, after)?;
-        scale(&self.visual, start(from.scale), 1.0, on, after)?;
+        self.there.set(Some(Instant::now() + after + REST));
+        go(&self.way, h!("x"), start(from.x), 0.0, on, after)?;
+        go(&self.way, h!("y"), start(from.y), 0.0, on, after)?;
+        go(&self.way, h!("s"), start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
+    }
+    /// Make sure that it has arrived: a movement can get lost, for instance while the screen is off. Returns when to
+    /// call again.
+    pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
+        if self.there.get().is_some_and(|t| now >= t) {
+            self.there.set(None);
+            for (n, v) in [(h!("x"), 0.0), (h!("y"), 0.0), (h!("s"), 1.0)] {
+                self.way.InsertScalar(n, v)?;
+                put(&self.way, n, v)?;
+            }
+            fade(&self.visual, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+        }
+        Ok(self.there.get())
     }
     /// Go there and disappear.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
-        go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
-        go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
-        scale(&self.visual, None, to.scale, on, after)?;
+        self.there.set(None);
+        go(&self.way, h!("x"), None, to.x, on, after)?;
+        go(&self.way, h!("y"), None, to.y, on, after)?;
+        go(&self.way, h!("s"), None, to.scale, on, after)?;
         fade(&self.visual, None, 0.0, time, after)
     }
 }
