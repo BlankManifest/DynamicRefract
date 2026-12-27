@@ -303,7 +303,7 @@ impl App {
     }
     /// The pill itself, not one of the buttons on it.
     fn grows(&self, a: &Act) -> bool {
-        matches!(a, Act::Open(What::Shot) | Act::NoteOpen(_) | Act::Toggle(What::Home)) && self.st.grown().is_some()
+        matches!(a, Act::Open(What::Shot | What::Buds) | Act::NoteOpen(_) | Act::Toggle(What::Home)) && self.st.grown().is_some()
     }
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);

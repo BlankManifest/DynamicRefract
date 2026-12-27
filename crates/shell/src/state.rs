@@ -36,6 +36,8 @@ pub enum What {
     Note,
     /// The song in the pill, with everything to steer it.
     Player,
+    /// Headphones: how full each part is.
+    Buds,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -220,6 +222,8 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Bring headphones here, or let them go.
+    Headset(u128, bool),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -357,6 +361,8 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    /// Headphones have come, or are nearly empty.
+    Buds,
     Toast,
     Shot,
     Code,
@@ -399,6 +405,13 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    /// Bluetooth headphones that are connected.
+    pub buds: Option<os::buds::Headset>,
+    /// So long the pill tells of them, and whether because they are nearly empty.
+    pub buds_until: Option<Instant>,
+    pub buds_low: bool,
+    /// These are on their way here, or away.
+    pub calling: Option<u128>,
     pub battery: Option<os::power::Battery>,
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
@@ -495,6 +508,10 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            buds: None,
+            buds_until: None,
+            buds_low: false,
+            calling: None,
             battery: None,
             screens: vec![],
             mode: None,
@@ -628,6 +645,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.buds.is_some() && self.buds_until.is_some_and(|t| t > now) {
+            Pill::Buds
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -653,6 +672,7 @@ impl State {
     pub fn grown(&self) -> Option<What> {
         match self.pill() {
             Pill::Shot => Some(What::Shot),
+            Pill::Buds => Some(What::Buds),
             Pill::Toast if self.cfg.alerts.grow && self.toast.as_ref().is_some_and(|t| t.to == To::Sender && !t.note.aumid.is_empty()) => Some(What::Note),
             Pill::Media if self.cfg.home.grow => Some(What::Player),
             _ => None,

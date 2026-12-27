@@ -107,6 +107,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "code" => What::Code,
         "player" => What::Player,
+        "buds" => {
+            st.buds = Some(airpods());
+            What::Buds
+        }
         "note" => {
             st.notes[0].body =
                 "Are we still on for tomorrow? I can bring the prints, and Ania asked whether the small room is free from ten. If not, we could meet downstairs and walk over together.".into();
@@ -246,6 +250,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
+                    "buds" => (st.buds, st.buds_until) = (Some(airpods()), Some(soon)),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
                     _ => {}
                 }
@@ -261,6 +266,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+fn airpods() -> os::buds::Headset {
+    let level = |percent, charging| Some(smooth_core::buds::Level { percent, charging });
+    let buds = smooth_core::buds::Buds { left: level(80, false), right: level(60, false), case: level(40, true), worn: [true, true] };
+    os::buds::Headset { container: 1, name: "AirPods Pro".into(), model: Some(0x2024), battery: None, buds: Some(buds) }
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -612,7 +623,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         sessions: vec![ses(r"C:\Windows\explorer.exe", 0.8, false), ses(r"C:\Windows\notepad.exe", 0.4, true), ses("", 0.5, false)],
     };
     let wifi = |s: &str, signal, secure, known, connected| os::net::Wifi { ssid: s.into(), signal, secure, known, connected, profile: String::new() };
-    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery };
+    let bt = |n: &str, connected, battery| os::net::Bluetooth { name: n.into(), connected, battery, headset: (n != "Keyboard").then_some(n.len() as u128) };
     st.net = os::net::Net {
         online: true,
         name: "Lighthouse".into(),

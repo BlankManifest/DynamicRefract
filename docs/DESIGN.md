@@ -295,3 +295,11 @@ Every file is written next to the old one and then swapped in, so a power cut le
 - An assistant to chat with: not before 1.0. It needs keys, a renderer for answers, and a good reason to be in a shell.
 - Updates that install themselves: a shell should not restart in the middle of something.
 - Replacing Win+Tab and virtual desktops: Windows has no public interface for them.
+
+## Headphones
+
+`platform/buds.rs` hears from Windows when Bluetooth headphones come or go. AirPods tell their levels to everybody around in a
+format that Apple does not document; `core/buds.rs` reads it, after the work of OpenPods and
+[AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (GPL-3.0). We listen only while such a pair is connected, and Windows
+passes on only messages of this kind. Those of strangers are told apart by model, loudness and levels. Pausing the music is left to
+AirPodsDesktop while it is running.

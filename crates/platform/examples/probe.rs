@@ -22,6 +22,18 @@ fn main() {
                 }
                 println!("local-utc {} idle {} name set: {}", util::local_now() - util::now(), util::idle_seconds(), !util::user_name().is_empty());
             }
+            "buds" => {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let _own = buds::start(std::sync::Arc::new(move |b: Option<buds::Headset>| {
+                    println!("{:?}", b.as_ref().map(|b| (&b.name, b.model, b.percent(), &b.buds)));
+                    let _ = tx.send(b);
+                }));
+                wait(6000);
+                // Nothing happens to what is connected already, but the driver has to answer.
+                if let Some(b) = rx.try_iter().last().flatten() {
+                    println!("connect: {:?}", buds::connect(b.container, true));
+                }
+            }
             "wins" => {
                 let l = wins::Lister::default();
                 for w in l.list() {

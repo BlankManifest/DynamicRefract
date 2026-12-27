@@ -139,9 +139,27 @@ pub struct Config {
     pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
+    pub headphones: Headphones,
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+}
+
+/// Bluetooth headphones.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Headphones {
+    /// The pill tells when they connect.
+    pub show: bool,
+    /// And when they are nearly empty.
+    pub low: bool,
+    /// Music stops while one of a pair is out.
+    pub pause: bool,
+}
+impl Default for Headphones {
+    fn default() -> Headphones {
+        Headphones { show: true, low: true, pause: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -445,6 +463,7 @@ impl Config {
             weather: section(&t, "weather"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
+            headphones: section(&t, "headphones"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
@@ -493,6 +512,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_section_is_read_back() {
+        let mut c = Config::default();
+        (c.headphones.show, c.headphones.pause, c.home.grow, c.alerts.lines) = (false, false, false, 1);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

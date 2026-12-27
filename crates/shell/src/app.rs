@@ -22,7 +22,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, buds, keys, media, net, notify, power, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -83,6 +83,8 @@ pub enum Tick {
     Restyle,
     Display,
     Trim,
+    /// Headphones that were called have not come.
+    Called,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
@@ -128,6 +130,7 @@ pub struct Services {
     pub audio: Sender<audio::Cmd>,
     pub media: Sender<media::Cmd>,
     pub net: Sender<net::Cmd>,
+    pub buds: Sender<buds::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
     pub light: Sender<power::Cmd>,
@@ -204,6 +207,10 @@ pub struct App {
     pub covered: Vec<isize>,
     /// Since when the Start menu of Windows is closing to make room for ours.
     replaced: Option<Instant>,
+    /// What was connected when we started is known by now.
+    met: bool,
+    ears: smooth_core::buds::Ears,
+    low: smooth_core::buds::Low,
     /// How often we have looked whether the original has the taskbar.
     origin: u32,
     reached: Vec<isize>,
@@ -275,6 +282,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
+            buds: buds::start(link.post(Msg::Buds)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
@@ -317,6 +325,9 @@ impl App {
             tray_menu: None,
             covered: vec![],
             replaced: None,
+            met: false,
+            ears: Default::default(),
+            low: Default::default(),
             origin: 0,
             reached: vec![],
             revealed: None,
@@ -536,7 +547,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.buds_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -733,6 +744,10 @@ impl App {
                     self.gfx.trim();
                     util::give_back();
                 }
+            }
+            Tick::Called => {
+                self.st.calling = None;
+                self.dirty |= topic::NET;
             }
             Tick::TrayClick => {
                 self.tray_click = None;
@@ -991,6 +1006,7 @@ impl App {
                     self.dirty |= topic::NET;
                 }
             }
+            Msg::Buds(b) => self.headphones(b),
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
@@ -1333,6 +1349,43 @@ impl App {
         self.look_around();
     }
 
+    /// Headphones came, left, or told how full they are.
+    fn headphones(&mut self, new: Option<buds::Headset>) {
+        let cfg = self.st.cfg.headphones.clone();
+        let old = std::mem::replace(&mut self.st.buds, new);
+        // Whatever was there before us is no news.
+        let met = std::mem::replace(&mut self.met, true);
+        let which = |h: &Option<buds::Headset>| h.as_ref().map(|h| h.container);
+        let other = which(&old) != which(&self.st.buds);
+        if other {
+            (self.ears, self.low, self.st.buds_until, self.st.calling) = (Default::default(), Default::default(), None, None);
+            if matches!(self.panel(), Some(What::Quick(_))) {
+                let _ = self.to.net.send(net::Cmd::Devices);
+            }
+        }
+        if let Some(h) = &self.st.buds {
+            let low = self.low.change(h.percent());
+            if other && met && cfg.show || low && cfg.low {
+                self.st.buds_low = low;
+                self.st.buds_until = Some(Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64));
+            }
+            if let Some(b) = &h.buds {
+                let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+                let what = self.ears.change(old.as_ref().filter(|_| !other).and_then(|h| h.buds.as_ref()), b, playing);
+                let here = self.st.sound.devices.iter().any(|d| d.id == self.st.sound.device && d.headphones);
+                // Two programs that both do it would get in each other's way.
+                if let Some(m) = what.filter(|_| cfg.pause && here && !self.run.trial && !os::stats::runs("AirPodsDesktop.exe")) {
+                    let _ = self.to.media.send(match m {
+                        smooth_core::buds::Music::Pause => media::Cmd::Pause,
+                        smooth_core::buds::Music::Play => media::Cmd::Play,
+                    });
+                }
+            }
+        } else if self.panel() == Some(&What::Buds) {
+            self.close(false);
+        }
+        self.dirty |= topic::NET | topic::PILL;
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
@@ -1585,7 +1638,7 @@ impl App {
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
             // What the pill grows into can float there while the other islands stay hidden.
-            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Note | What::Player));
+            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Note | What::Player | What::Buds));
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -1612,7 +1665,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.pill() == Pill::Buds || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {

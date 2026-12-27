@@ -131,6 +131,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Buds => (super::buds::words(st.buds.as_ref()?), Act::Open(What::Buds)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
@@ -692,6 +693,28 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
             });
             f.gap(12.0);
+        }
+        Pill::Buds => {
+            let Some(b) = &st.buds else { return };
+            f.gap(18.0);
+            f.icon(g::HEADPHONES, 18.0, c.text);
+            f.gap(13.0);
+            let sub = if st.buds_low { tr("Battery low") } else { tr("Connected") };
+            let w = f.sh.measure(&b.name, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).min(210.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(&b.name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if st.buds_low { c.warn } else { c.dim });
+            });
+            if let Some(p) = b.percent() {
+                f.gap(14.0);
+                f.add(32.0, |ui, r| {
+                    ui.p.ring(r.cx(), r.cy(), 14.5, 3.0, p as f32 / 100.0, super::buds::color(ui, p), c.track);
+                    ui.center(&p.to_string(), r, 10.5, 600, c.text);
+                });
+                f.gap(9.0);
+            } else {
+                f.gap(20.0);
+            }
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };

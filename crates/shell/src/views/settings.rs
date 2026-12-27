@@ -324,6 +324,10 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Count new ones on the bar"), "", cfg.alerts.count, |c| c.alerts.count ^= true);
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
+            l.section(tr("Headphones"));
+            l.toggle(tr("Show when they connect"), tr("The pill tells how full they are"), cfg.headphones.show, |c| c.headphones.show ^= true);
+            l.toggle(tr("Warn when nearly empty"), "", cfg.headphones.low, |c| c.headphones.low ^= true);
+            l.toggle(tr("Pause when one is taken out"), tr("AirPods only. While AirPodsDesktop is running, it does this."), cfg.headphones.pause, |c| c.headphones.pause ^= true);
             l.section("T3 Code");
             l.pick(
                 tr("Agents"),
