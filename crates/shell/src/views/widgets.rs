@@ -665,6 +665,9 @@ mod tests {
             can_prev: true,
             can_seek: false,
             sources: 1,
+            album: String::new(),
+            shuffle: None,
+            repeat: None,
         });
         let ctx = Ctx { w: 1920.0, h: 1080.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());

@@ -6,6 +6,7 @@ pub mod agents;
 pub mod apps;
 pub mod asks;
 pub mod audio;
+pub mod badges;
 pub mod buds;
 pub mod claude;
 pub mod clipboard;

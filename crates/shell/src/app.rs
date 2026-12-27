@@ -23,7 +23,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, buds, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
+use smooth_platform::{audio, badges, buds, keys, media, net, notify, power, spotify, taskbar, tray, util, wins};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -137,6 +137,8 @@ pub struct Services {
     pub spotify: Sender<spotify::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
+    /// Kept as long as the numbers of Store apps are wanted.
+    pub badges: Option<Sender<()>>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
@@ -301,6 +303,7 @@ impl App {
             buds: buds::start(link.post(Msg::Buds)),
             spotify: spotify::start(st.cfg.feeds.spotify.clone(), link.post(Msg::Spotify)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
+            badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -1069,6 +1072,10 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
+            Msg::Numbers(n) => {
+                self.st.numbers = n;
+                self.dirty |= topic::APPS;
+            }
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
@@ -1546,6 +1553,7 @@ impl App {
             tray::stop();
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
+            self.st.badges.clear();
         }
         self.reserve();
     }
@@ -2244,6 +2252,10 @@ impl App {
                 self.st.tray = v;
                 self.dirty |= topic::TRAY;
             }
+            tray::Event::Badges(v) => {
+                self.st.badges = v.into_iter().map(|(w, p)| (w, crate::ui::Badge::picture(p.w, p.h, &p.bgra))).collect();
+                self.dirty |= topic::APPS;
+            }
             tray::Event::Balloon { hwnd, title, body } => {
                 let exe = self.st.tray.iter().find(|i| i.hwnd == hwnd).and_then(|i| util::process_path(tray::owner_pid(i))).unwrap_or_default();
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
@@ -2548,6 +2560,10 @@ impl App {
             self.to.notes = now.reads_notifications().then(|| notify::start(self.link.post(Msg::Notes)));
             self.st.notes.clear();
             self.st.notes_denied = false;
+        }
+        if now.bar.badges != self.to.badges.is_some() {
+            self.to.badges = now.bar.badges.then(|| badges::start(self.link.post(Msg::Numbers)));
+            self.st.numbers.clear();
         }
         if was.feeds.spotify != now.feeds.spotify {
             let _ = self.to.spotify.send(spotify::Cmd::Client(now.feeds.spotify.clone()));
