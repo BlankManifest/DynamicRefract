@@ -35,6 +35,24 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
+/// Written so that only this user on this computer can read it.
+pub fn seal(b: &[u8], open: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+    let mut to = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        let r = if open {
+            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        } else {
+            CryptProtectData(&from, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
+        };
+        r.ok()?;
+        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
+        LocalFree(Some(HLOCAL(to.pbData as _)));
+        Some(out)
+    }
+}
+
 /// `%LOCALAPPDATA%\DynamicRefract`, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {

@@ -364,6 +364,8 @@ pub struct Feeds {
     /// The Client ID of the user's own app at Spotify; no secret.
     pub spotify: String,
     pub clipboard: bool,
+    /// Leave out what looks like a password.
+    pub skip_secrets: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -470,7 +472,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], spotify: String::new(), clipboard: true }
+        Self { github: String::new(), calendars: vec![], spotify: String::new(), clipboard: true, skip_secrets: true }
     }
 }
 

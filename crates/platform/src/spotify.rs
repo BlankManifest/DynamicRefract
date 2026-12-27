@@ -1,14 +1,13 @@
 //! What Windows does not tell about a song in Spotify: which playlist it is from, and whether the user likes it.
 //! Spotify's web service is asked when the song changes, and at no other time.
-use crate::{util, web, Post};
+use crate::util::{self, seal};
+use crate::{web, Post};
 use smooth_core::spotify::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{LocalFree, HLOCAL};
 use windows::Win32::Security::Cryptography::*;
 
 const API: &str = "https://api.spotify.com/v1/me";
@@ -71,22 +70,6 @@ pub struct Spotify {
 
 fn file() -> PathBuf {
     util::data_dir().join("spotify.bin")
-}
-/// Written so that only this user on this computer can read it.
-fn seal(b: &[u8], open: bool) -> Option<Vec<u8>> {
-    let from = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
-    let mut to = CRYPT_INTEGER_BLOB::default();
-    unsafe {
-        let r = if open {
-            CryptUnprotectData(&from, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
-        } else {
-            CryptProtectData(&from, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut to)
-        };
-        r.ok()?;
-        let out = std::slice::from_raw_parts(to.pbData, to.cbData as usize).to_vec();
-        LocalFree(Some(HLOCAL(to.pbData as _)));
-        Some(out)
-    }
 }
 fn random() -> Option<String> {
     let mut b = [0u8; 48];

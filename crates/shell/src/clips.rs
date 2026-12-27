@@ -15,7 +15,8 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, secret, Picture, Sort, Stash, StashKind};
+use smooth_core::store;
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, wins};
 use std::rc::Rc;
@@ -60,6 +61,27 @@ const SNIPPING: &str = "Microsoft.ScreenSketch_";
 /// How many large pictures stay in memory while the list is open.
 const LARGE: usize = 12;
 
+/// What was copied can be anything, so nobody but this user on this computer can read the list.
+pub fn load() -> Stash {
+    let path = file("stash.bin");
+    let Some(b) = store::bytes(&path) else {
+        // Written before the list was encrypted, or brought along from the original.
+        return store::load(&file("stash.json"));
+    };
+    util::seal(&b, true).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| {
+        let _ = std::fs::rename(&path, path.with_extension("bad"));
+        Stash::default()
+    })
+}
+pub fn save(s: &Stash) -> bool {
+    let sealed = serde_json::to_vec(s).ok().and_then(|b| util::seal(&b, false));
+    let ok = sealed.is_some_and(|b| store::write_atomic(&file("stash.bin"), &b).is_ok());
+    if ok {
+        let _ = std::fs::remove_file(file("stash.json"));
+    }
+    ok
+}
+
 impl App {
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
@@ -70,6 +92,9 @@ impl App {
             }
         }
         if !self.st.cfg.feeds.clipboard {
+            return;
+        }
+        if self.st.cfg.feeds.skip_secrets && matches!(&c.kind, StashKind::Text(t) if secret(t)) {
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);

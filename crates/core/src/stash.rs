@@ -70,6 +70,44 @@ impl Sort {
     pub const ALL: [Sort; 4] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files];
 }
 
+/// Does it look like a password? Better one too many left out than one too many kept, but names of files and
+/// things from code are copied all day.
+pub fn secret(t: &str) -> bool {
+    let t = t.trim();
+    if !(8..=128).contains(&t.len()) || !t.bytes().all(|c| c.is_ascii_graphic()) {
+        return false;
+    }
+    if t.contains("://") || t.contains(['\\', '(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', '`', ',', ';']) || t.starts_with(['/', '.', '#']) {
+        return false;
+    }
+    // An address, or a file with its extension.
+    let tail = t.rsplit_once('.').map_or("", |x| x.1);
+    let word = (2..=5).contains(&tail.len()) && tail.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    if word && (t.matches('@').count() == 1 && !t.starts_with('@') || !t.contains(['!', '@', '#', '$', '%', '^', '&', '*', '?', '~'])) {
+        return false;
+    }
+    let class = |c: u8| match c {
+        b'A'..=b'Z' => 0,
+        b'a'..=b'z' => 1,
+        b'0'..=b'9' => 2,
+        b'!' | b'@' | b'#' | b'$' | b'%' | b'^' | b'&' | b'*' | b'?' | b'~' => 3,
+        _ => 4,
+    };
+    let kinds: Vec<u8> = t.bytes().map(class).collect();
+    let has = |k: u8| kinds.contains(&k);
+    // The ones Safari and iCloud think of: `hoxqyw-3dumqy-Mivpix`.
+    let parts: Vec<&str> = t.split('-').collect();
+    if parts.len() == 3 && parts.iter().all(|p| p.len() == 6 && p.bytes().all(|c| c.is_ascii_alphanumeric())) && has(0) && has(2) {
+        return true;
+    }
+    if !(has(0) && has(1) && has(2)) {
+        return false;
+    }
+    // In a name a capital letter begins a word. Where the kind changes all the time, nobody has thought of a name.
+    let turns = kinds.windows(2).filter(|w| w[0] != w[1] && (w[0], w[1]) != (0, 1)).count();
+    has(3) || turns * 3 >= t.len()
+}
+
 impl StashItem {
     /// The picture that stands for it: itself, or the first one among copied files.
     pub fn face(&self) -> Option<&str> {
@@ -279,6 +317,33 @@ fn images(v: &[StashItem]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn knows_a_password_when_it_sees_one() {
+        for t in ["Tr0ub4dor&3", "xK9mP2vLq7Rt", "hoxqyw-3dumqy-Mivpix", " Summer2026! ", "aB3$dE6&gH9*", "gT7kLm2Qw9Zx4Vb8", "p@ssW0rd.com!"] {
+            assert!(secret(t), "{t}");
+        }
+        for t in [
+            "iPhone15Pro",
+            "Vector3",
+            "getUser2",
+            "c70fc7d1b2a3948576aabbccddeeff0011223344",
+            "IMG_2026.png",
+            "Q3-Report2026.xlsx",
+            "https://a.com/?t=aB3dE6gH9",
+            "C:\\Users\\Ab1$",
+            "Ada.Lovelace1@example.com",
+            "hello world",
+            "Meet me at 5!",
+            "12345678",
+            "let x = A1b2C3;",
+            "#FF8800aa",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "UTF8Encoding2",
+            "short1A",
+        ] {
+            assert!(!secret(t), "{t}");
+        }
+    }
     #[test]
     fn one_flight_per_capture_not_one_per_clipboard_message() {
         let mut offers = ShotOffers::default();

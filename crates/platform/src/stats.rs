@@ -128,8 +128,15 @@ impl Sampler {
             while more {
                 let pid = e.th32ProcessID;
                 if let Some(p) = (pid > 4).then(|| OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()).flatten() {
-                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
-                    let _ = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+                    // What it holds in memory by itself, like the Task Manager says. What it has asked for can be a multiple of that.
+                    let mut c = PROCESS_MEMORY_COUNTERS_EX2::default();
+                    let mut memory = 0;
+                    if GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32).is_ok() {
+                        memory = c.PrivateWorkingSetSize as u64;
+                    } else if GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32).is_ok() {
+                        // Windows before 22H2 does not know that number.
+                        memory = c.PrivateUsage as u64;
+                    }
                     let (mut a, mut b, mut k, mut u) = Default::default();
                     let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
                     let mut len = buf.len() as u32;
@@ -141,7 +148,7 @@ impl Sampler {
                     if !exe.is_empty() {
                         let entry = by_exe.entry(exe).or_insert((0.0, 0));
                         entry.0 += cpu;
-                        entry.1 += c.PrivateUsage as u64;
+                        entry.1 += memory;
                     }
                 }
                 more = Process32NextW(s, &mut e).is_ok();
