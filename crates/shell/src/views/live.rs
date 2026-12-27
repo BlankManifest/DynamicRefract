@@ -109,6 +109,7 @@ pub fn words(st: &State, id: &LiveId) -> String {
 /// One of two in the pill.
 pub fn segment(f: &mut Flow, st: &State, id: &LiveId) {
     let (c, from) = (f.c, f.x);
+    let mut wave = None;
     let two = |f: &mut Flow, a: &str, b: &str, col: Color| {
         let w = f.sh.measure(a, 13.0, 600, None).0.max(f.sh.measure(b, 11.5, 400, None).0).ceil() + 2.0;
         f.add(w.clamp(48.0, 156.0), |ui, r| {
@@ -131,7 +132,10 @@ pub fn segment(f: &mut Flow, st: &State, id: &LiveId) {
             f.gap(9.0);
             two(f, &t.title, &t.artist, c.dim);
             f.gap(10.0);
-            f.add(24.0, |ui, r| ui.out.wave = Some((r.center(24.0, 18.0), music_color(st))));
+            f.add(24.0, |ui, r| {
+                ui.out.wave = Some((r.center(24.0, 18.0), music_color(st)));
+                wave = Some(r);
+            });
         }
         LiveId::Timer => {
             let Some(t) = &st.timer else { return };
@@ -159,7 +163,17 @@ pub fn segment(f: &mut Flow, st: &State, id: &LiveId) {
     let r = rect(from, 0.0, f.x - from, f.h);
     if let Some(ui) = &mut f.ui {
         ui.spot(r, &words(st, id), r.h / 2.0, Act::Live(id.clone()));
+        if let Some(r) = wave {
+            pause(ui, r);
+        }
     }
+}
+/// The dancing lines stop and start the music.
+pub fn pause(ui: &mut Ui, r: Rect) {
+    let playing = ui.st.track.as_ref().is_some_and(|t| t.playing);
+    let label = if playing { tr("Pause") } else { tr("Play") };
+    let s = ui.spot(r.center(r.w + 14.0, 34.0), label, 12.0, Act::Media(smooth_platform::media::Cmd::Toggle));
+    s.tip = Some(label.into());
 }
 pub fn line(f: &mut Flow) {
     let c = f.c;

@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, media, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -472,6 +472,7 @@ impl App {
                         };
                         self.act(act, at);
                     }
+                    Button::Middle if self.over_music(n, slot, Some(place)) => self.act(Act::Media(media::Cmd::Toggle), at),
                     Button::Middle => match spot.act {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
@@ -617,7 +618,10 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
+        if self.st.cfg.home.wheel_skips && !win::held(VK_SHIFT) && self.over_music(n, slot, place) {
+            return self.skip(delta);
+        }
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Bubble(_) | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -636,6 +640,38 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+    }
+    /// Is the pointer over the music, on the bar or grown into a player?
+    fn over_music(&self, n: usize, slot: Slot, place: Option<Place>) -> bool {
+        match self.screens[n].surface(slot).map(|s| &s.what) {
+            Some(What::Player) => true,
+            Some(What::Island(Island::Pill | Island::Bubble(_))) => {
+                let spot = place.and_then(|p| self.screens[n].spot(slot, p));
+                matches!(spot, Some((s, _)) if matches!(s.act, Act::Live(LiveId::Media) | Act::Media(_)))
+            }
+            _ => false,
+        }
+    }
+    /// The wheel goes to the next song or the one before, one at a time: a touchpad goes on turning for a while.
+    fn skip(&mut self, delta: i32) {
+        let now = Instant::now();
+        if let Some((since, last)) = &mut self.skipped {
+            let quiet = now.duration_since(std::mem::replace(last, now)) > Duration::from_millis(180);
+            if !quiet && now.duration_since(*since) < Duration::from_millis(900) {
+                return;
+            }
+            self.skipped = None;
+            self.turned = 0;
+        }
+        self.turned += delta;
+        if self.turned.abs() < 120 {
+            return;
+        }
+        let on = std::mem::take(&mut self.turned) < 0;
+        self.skipped = Some((now, now));
+        if self.st.track.as_ref().is_some_and(|t| if on { t.can_next } else { t.can_prev }) {
+            let _ = self.to.media.send(if on { media::Cmd::Next } else { media::Cmd::Prev });
+        }
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {

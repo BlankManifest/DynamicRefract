@@ -117,6 +117,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "code" => What::Code,
         "player" => What::Player,
+        "player-lyrics" => {
+            st.cfg.home.lyrics = true;
+            st.lyrics = sung(&st);
+            What::Player
+        }
         "buds" => {
             st.buds = Some(airpods());
             What::Buds
@@ -335,6 +340,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     }
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
+                    "lyrics" => {
+                        st.cfg.home.lyrics = true;
+                        st.track = song;
+                        st.lyrics = sung(&st);
+                    }
                     "volume" => st.volume_until = Some(soon),
                     "buds" => (st.buds, st.buds_until) = (Some(airpods()), Some(soon)),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
@@ -354,6 +364,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     }])
 }
 
+/// Words of its own for the song of the pictures.
+fn sung(st: &State) -> Option<((String, String), smooth_core::lyrics::Lyrics)> {
+    let t = st.track.as_ref()?;
+    let words = smooth_core::lyrics::Lyrics::read("[01:20.00] Green light over the harbour wall\n[01:59.00] We count the boats and let them go")?;
+    Some(((t.title.clone(), t.artist.clone()), words))
+}
 fn airpods() -> os::buds::Headset {
     let level = |percent, charging| Some(smooth_core::buds::Level { percent, charging });
     let buds = smooth_core::buds::Buds { left: level(80, false), right: level(60, false), case: level(40, true), worn: [true, true] };

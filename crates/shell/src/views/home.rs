@@ -150,13 +150,16 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
 
 const PLAYER_H: f32 = 184.0;
 const NEXT_ROW: f32 = 26.0;
+/// Two lines of the song.
+const SUNG_H: f32 = 58.0;
 /// The songs after this one, if Spotify tells.
 fn coming(st: &State) -> &[smooth_core::spotify::Next] {
     st.song().map_or(&[], |s| &s.next)
 }
 pub fn player_size(st: &State) -> (f32, f32) {
     let n = coming(st).len();
-    (460.0, PLAYER_H + if n > 0 { 28.0 + NEXT_ROW * n as f32 } else { 0.0 })
+    let words = if st.sung().is_some() { SUNG_H } else { 0.0 };
+    (460.0, PLAYER_H + words + if n > 0 { 28.0 + NEXT_ROW * n as f32 } else { 0.0 })
 }
 const LIST_ROW: f32 = 40.0;
 pub fn lists_size(st: &State) -> (f32, f32) {
@@ -211,6 +214,11 @@ pub fn player(ui: &mut Ui) {
     let mut a = a.inset(12.0, 12.0);
     media(ui, a.cut_top(PLAYER_H - 24.0), true);
     let c = ui.c;
+    if let Some((now, after)) = ui.st.sung() {
+        let r = a.cut_top(SUNG_H).inset(12.0, 0.0);
+        ui.text(now.unwrap_or("♪"), rect(r.x, r.y + 10.0, r.w, 22.0), 14.5, 600, c.text);
+        ui.text(after.unwrap_or(""), rect(r.x, r.y + 33.0, r.w, 18.0), 12.5, 400, c.dim);
+    }
     let next = coming(ui.st);
     if next.is_empty() {
         return;

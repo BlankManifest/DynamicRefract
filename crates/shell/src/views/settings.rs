@@ -324,6 +324,10 @@ fn rows(l: &mut List, p: Page) {
             if cfg.home.grow {
                 l.pick(tr("Wait before it opens"), "", picks!(cfg.home.grow_after, home.grow_after; "0.3 s" => 300, "0.5 s" => 500, "0.7 s" => 700, "1 s" => 1000));
             }
+            l.toggle(tr("Scroll to change the song"), tr("Over the music, with Shift for the volume. A click on the moving lines or with the middle button pauses."), cfg.home.wheel_skips, |c| {
+                c.home.wheel_skips ^= true
+            });
+            l.toggle(tr("Lyrics"), tr("Sends title and artist to lrclib.net. Not for what plays in a browser."), cfg.home.lyrics, |c| c.home.lyrics ^= true);
             l.section("Spotify");
             use smooth_platform::spotify::Access;
             match st.spotify.access {
@@ -530,7 +534,7 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle(tr("Leave out what looks like a password"), tr("Copied by hand, say. It can still be pasted as usual"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
             }
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, lyrics from lrclib.net. Web searches open in your browser."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

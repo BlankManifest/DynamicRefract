@@ -649,11 +649,14 @@ fn pill(f: &mut Flow, st: &State) {
                 }
             });
             f.gap(10.0);
+            let sung = st.sung();
+            let line = sung.and_then(|s| s.0).unwrap_or(&t.artist);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
+            // One width for the whole song, or the bar would move with every line.
+            let shown = if sung.is_some() { 250.0 } else { w.clamp(60.0, 210.0) };
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if line.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -661,11 +664,14 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.p.text(&t.title, title, style);
                 }
                 if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
+                    ui.text(line, a, 11.5, 400, c.dim);
                 }
             });
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
+            f.add(26.0, |ui, r| {
+                ui.out.wave = Some((r.center(26.0, 20.0), music_color(st)));
+                super::live::pause(ui, r);
+            });
             f.gap(16.0);
         }
         Pill::Work(id) => {

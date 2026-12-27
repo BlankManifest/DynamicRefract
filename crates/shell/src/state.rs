@@ -167,6 +167,9 @@ pub enum Claude {
     Code,
 }
 
+/// A line is there a little before it is sung, so there is time to read it.
+pub const SOONER: f64 = 0.25;
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -445,6 +448,8 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    /// The words of a song: its title and who sings it, and they themselves.
+    pub lyrics: Option<((String, String), smooth_core::lyrics::Lyrics)>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -568,6 +573,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            lyrics: None,
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -802,6 +808,12 @@ impl State {
     /// What Spotify itself says about the song that is playing.
     pub fn song(&self) -> Option<&os::spotify::Song> {
         self.spotify.song.as_ref().filter(|s| self.in_spotify() && self.track.as_ref().is_some_and(|t| t.title == s.title))
+    }
+    /// What is being sung and what comes next, if the words of this song are known.
+    pub fn sung(&self) -> Option<(Option<&str>, Option<&str>)> {
+        let t = self.track.as_ref().filter(|_| self.cfg.home.lyrics)?;
+        let (of, words) = self.lyrics.as_ref()?;
+        (*of == (t.title.clone(), t.artist.clone())).then(|| words.at(t.now() + SOONER))
     }
     pub fn in_spotify(&self) -> bool {
         self.track.as_ref().is_some_and(|t| t.app.to_lowercase().contains("spotify"))

@@ -72,6 +72,8 @@ pub enum Msg {
     /// Downloads and builds under way.
     Work(Vec<Work>),
     Spotify(os::spotify::Spotify),
+    /// The words of a song, by title and artist, if anybody knows them.
+    Lyrics((String, String), Option<smooth_core::lyrics::Lyrics>),
     /// The picture of a song from Spotify, and its address.
     Art(String, Pixels),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
@@ -367,6 +369,16 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
 }
 fn hash(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+/// Look for the words of a song.
+pub fn lyrics(link: &Link, title: &str, artist: &str, seconds: f64) {
+    use smooth_core::lyrics;
+    let (link, of) = (link.clone(), (title.to_string(), artist.to_string()));
+    thread("lyrics", move || {
+        let ask = |url: &String| lyrics::answer(&os::web::get(url).ok()?, seconds);
+        let words = lyrics::addresses(&of.0, &of.1, seconds).iter().find_map(ask);
+        link.send(Msg::Lyrics(of, words));
+    });
 }
 pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {

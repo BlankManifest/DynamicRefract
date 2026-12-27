@@ -89,6 +89,10 @@ pub enum Tick {
     Trim,
     /// Headphones that were called have not come.
     Called,
+    /// The song has stayed long enough to ask for its words.
+    Lyrics,
+    /// The next line is sung.
+    Line,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
@@ -202,6 +206,8 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// When the wheel has gone to another song, and when it was turned last.
+    pub skipped: Option<(Instant, Instant)>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -339,6 +345,7 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            skipped: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -573,6 +580,13 @@ impl App {
         } else if home && playing || steps {
             self.after(Tick::Second, 1000);
         }
+        self.cancel(Tick::Line);
+        if let (true, Some(t), Some((_, words))) = (playing && (bar || home), &self.st.track, self.st.lyrics.as_ref().filter(|_| self.st.sung().is_some())) {
+            let at = t.now() + SOONER;
+            if let Some(next) = words.next(at) {
+                self.after(Tick::Line, ((next - at) * 1000.0) as u64 + 15);
+            }
+        }
         // When does what the pill shows run out?
         let now = Instant::now();
         // A code gives way to what goes on before its time is up.
@@ -782,6 +796,12 @@ impl App {
                     util::give_back();
                 }
             }
+            Tick::Lyrics => {
+                if let Some(t) = self.st.track.as_ref().filter(|t| self.st.cfg.home.lyrics && self.st.lyrics.is_none() && smooth_core::lyrics::song(&t.app, &t.title, &t.artist, t.duration)) {
+                    jobs::lyrics(&self.link, &t.title, &t.artist, t.duration);
+                }
+            }
+            Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Called => {
                 self.st.calling = None;
                 self.dirty |= topic::NET;
@@ -1009,6 +1029,8 @@ impl App {
                 let title = |t: &Option<media::Track>| t.as_ref().map(|t| t.title.clone());
                 let other = title(&t) != title(&st.track);
                 let new = t.as_ref().and_then(|t| t.cover.clone());
+                let length = |t: &Option<media::Track>| t.as_ref().is_some_and(|t| t.duration > 0.0);
+                let measured = length(&t) && !length(&st.track);
                 match new {
                     Some(p) => {
                         if !st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, &p)) {
@@ -1022,9 +1044,19 @@ impl App {
                 }
                 st.track = t;
                 if other {
+                    st.lyrics = None;
                     self.ask_spotify();
                 }
+                if other || measured {
+                    self.want_lyrics();
+                }
                 self.dirty |= topic::MEDIA;
+            }
+            Msg::Lyrics(of, words) => {
+                if st.track.as_ref().is_some_and(|t| (&t.title, &t.artist) == (&of.0, &of.1)) {
+                    st.lyrics = words.map(|w| (of, w));
+                    self.dirty |= topic::MEDIA;
+                }
             }
             Msg::Levels(v) => {
                 let playing = st.track.as_ref().is_some_and(|t| t.playing);
@@ -1436,6 +1468,13 @@ impl App {
         }
         self.wallpaper();
         self.look_around();
+    }
+
+    /// Whoever goes through a list of songs does not want the words of each.
+    pub fn want_lyrics(&mut self) {
+        if self.st.cfg.home.lyrics {
+            self.later(Tick::Lyrics, 900);
+        }
     }
 
     /// Headphones came, left, or told how full they are.
@@ -2564,6 +2603,10 @@ impl App {
         if now.bar.badges != self.to.badges.is_some() {
             self.to.badges = now.bar.badges.then(|| badges::start(self.link.post(Msg::Numbers)));
             self.st.numbers.clear();
+        }
+        if was.home.lyrics != now.home.lyrics {
+            self.want_lyrics();
+            self.dirty |= topic::MEDIA;
         }
         if was.feeds.spotify != now.feeds.spotify {
             let _ = self.to.spotify.send(spotify::Cmd::Client(now.feeds.spotify.clone()));

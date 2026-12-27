@@ -308,6 +308,10 @@ pub struct Home {
     pub grow: bool,
     /// So long the pointer rests on it first, in milliseconds.
     pub grow_after: u32,
+    /// The wheel over the music goes to the next song, and is not the volume there.
+    pub wheel_skips: bool,
+    /// Show the words of a song. Asks lrclib.net for them.
+    pub lyrics: bool,
     pub focus_minutes: i64,
 }
 
@@ -447,7 +451,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, grow: true, grow_after: 700, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, grow: true, grow_after: 700, wheel_skips: true, lyrics: false, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
