@@ -575,3 +575,7 @@ The pill tells how full they are = A pirula mutatja a töltöttségét
 Warn when nearly empty = Figyelmeztetés, ha majdnem lemerült
 Pause when one is taken out = Szünet, ha az egyiket kiveszed
 AirPods only. While AirPodsDesktop is running, it does this. = Csak AirPods. Amíg az AirPodsDesktop fut, az végzi.
+Shuffle = Véletlenszerű
+Repeat = Ismétlés
+Wait before it opens = Várakozás a megnyílás előtt
+Only while they are connected = Csak amíg csatlakoztatva van

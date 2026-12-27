@@ -574,3 +574,7 @@ The pill tells how full they are = La pillola dice quanto sono cariche
 Warn when nearly empty = Avvisa quando sono quasi scariche
 Pause when one is taken out = Pausa quando se ne toglie uno
 AirPods only. While AirPodsDesktop is running, it does this. = Solo AirPods. Se AirPodsDesktop è aperto, ci pensa lui.
+Shuffle = Casuale
+Repeat = Ripeti
+Wait before it opens = Attesa prima dell’apertura
+Only while they are connected = Solo mentre sono collegate

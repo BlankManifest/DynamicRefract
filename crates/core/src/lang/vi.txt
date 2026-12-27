@@ -578,3 +578,7 @@ The pill tells how full they are = Nút trung tâm cho biết còn bao nhiêu pi
 Warn when nearly empty = Báo khi gần hết pin
 Pause when one is taken out = Tạm dừng khi tháo một bên
 AirPods only. While AirPodsDesktop is running, it does this. = Chỉ AirPods. Khi AirPodsDesktop đang chạy, nó sẽ làm việc này.
+Shuffle = Trộn bài
+Repeat = Lặp lại
+Wait before it opens = Chờ trước khi mở
+Only while they are connected = Chỉ khi đang kết nối

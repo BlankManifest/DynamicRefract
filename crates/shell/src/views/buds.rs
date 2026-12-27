@@ -20,6 +20,18 @@ fn parts(h: &Headset) -> Vec<Part> {
         _ => vec![Part { label: tr("Battery"), level: h.percent().map(|percent| Level { percent, charging: false }), worn: false }],
     }
 }
+/// What is known, each with the shortest mark that tells it from the others.
+pub fn levels(h: &Headset) -> Vec<(String, Level)> {
+    let all = parts(h);
+    let names: Vec<_> = all.iter().map(|p| p.label).collect();
+    let mark = |i: usize| if all.len() == 1 { String::new() } else { initial(&names, i) };
+    all.iter().enumerate().filter_map(|(i, p)| Some((mark(i), p.level?))).collect()
+}
+fn initial(names: &[&str], i: usize) -> String {
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let n = (1..4).find(|n| names.iter().enumerate().all(|(k, o)| k == i || cut(o, *n) != cut(names[i], *n)));
+    cut(names[i], n.unwrap_or(4))
+}
 pub fn color(ui: &Ui, percent: u8) -> Color {
     if percent <= 20 {
         ui.c.bad
@@ -72,5 +84,17 @@ pub fn draw(ui: &mut Ui) {
             _ => "",
         };
         ui.center(sub, rect(r.x, r.y + 82.0, r.w, 16.0), 11.0, 400, c.dim);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::initial;
+    #[test]
+    fn marks_are_short_and_differ() {
+        let all = |n: [&str; 3]| [0, 1, 2].map(|i| initial(&n, i));
+        assert_eq!(all(["Left", "Right", "Case"]), ["L", "R", "C"]);
+        assert_eq!(all(["Sol", "Sağ", "Kutu"]), ["So", "Sa", "K"]);
+        assert_eq!(all(["左", "右", "ケース"]), ["左", "右", "ケ"]);
     }
 }

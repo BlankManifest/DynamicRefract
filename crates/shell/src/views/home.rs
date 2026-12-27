@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
     if h.media && st.track.is_some() {
-        media(ui, a.cut_top(116.0));
+        media(ui, a.cut_top(116.0), false);
         a.cut_top(10.0);
     }
     if h.timer {
@@ -141,24 +141,25 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-pub const PLAYER_SIZE: (f32, f32) = (440.0, 140.0);
+pub const PLAYER_SIZE: (f32, f32) = (460.0, 184.0);
 /// The pill while music plays, grown.
 pub fn player(ui: &mut Ui) {
     let a = ui.p.area();
     // Under the buttons: everything else leads to the rest of the panel.
     let s = ui.spot(a, tr("Home"), 28.0, Act::Open(What::Home));
     s.glow = None;
-    media(ui, a.inset(12.0, 12.0));
+    media(ui, a.inset(12.0, 12.0), true);
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+/// `full`: with everything the player tells and offers.
+fn media(ui: &mut Ui, r: Rect, full: bool) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
     let mut a = r.inset(12.0, 12.0);
-    let cover = a.cut_left(92.0);
+    let cover = a.cut_left(if full { a.h } else { 92.0 });
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
         None => {
@@ -171,7 +172,7 @@ fn media(ui: &mut Ui, r: Rect) {
         s.detail = t.title.clone();
     }
     a.cut_left(14.0);
-    let mut top = a.cut_top(40.0);
+    let mut top = a.cut_top(if full { 62.0 } else { 40.0 });
     if t.sources > 1 {
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
@@ -179,6 +180,9 @@ fn media(ui: &mut Ui, r: Rect) {
     let artist = if t.artist.is_empty() { tr("Unknown artist") } else { &t.artist };
     ui.text(&t.title, rect(top.x, top.y, top.w, 21.0), 14.5, 600, c.text);
     ui.text(artist, rect(top.x, top.y + 20.0, top.w, 18.0), 12.5, 400, c.dim);
+    if full && t.album != t.title {
+        ui.text(&t.album, rect(top.x, top.y + 39.0, top.w, 18.0), 12.0, 400, c.dim);
+    }
     if let Some(act) = open {
         let tw = ui.p.measure(&t.title, 14.5, 600).max(ui.p.measure(artist, 12.5, 400));
         let hit = rect(top.x - 4.0, top.y, (tw + 8.0).min(top.w + 4.0), top.h);
@@ -201,10 +205,28 @@ fn media(ui: &mut Ui, r: Rect) {
             s.value = v;
         }
         let w = 56.0;
-        ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
-        ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
+        // The buttons need the whole row there.
+        let mut row = if full { rect(a.x, line.bottom(), a.w, 16.0) } else { keys };
+        ui.text(&countdown(now as i64), row.cut_left(w), 11.5, 400, c.dim);
+        ui.right(&countdown(t.duration as i64), row.cut_right(w), 11.5, 400, c.dim);
+        if !full {
+            keys = row;
+        }
     }
-    use smooth_platform::media::Cmd;
+    use smooth_platform::media::{Cmd, Repeat};
+    if full {
+        let (y, on) = (keys.cy() - 16.0, |b: bool| if b { c.accent } else { c.dim });
+        if let Some(s) = t.shuffle {
+            let b = rect(keys.x - 4.0, y, 32.0, 32.0);
+            ui.p.icon(g::SHUFFLE, b, 15.0, on(s));
+            ui.spot(b, tr("Shuffle"), 16.0, Act::Media(Cmd::Shuffle(!s)));
+        }
+        if let Some(r) = t.repeat {
+            let b = rect(keys.right() - 28.0, y, 32.0, 32.0);
+            ui.p.icon(if r == Repeat::One { g::REPEAT_ONE } else { g::REPEAT }, b, 15.0, on(r != Repeat::Off));
+            ui.spot(b, tr("Repeat"), 16.0, Act::Media(Cmd::Repeat(r.next())));
+        }
+    }
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
 }
 

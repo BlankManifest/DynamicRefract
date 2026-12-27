@@ -577,3 +577,7 @@ The pill tells how full they are = 膠囊列會顯示電量
 Warn when nearly empty = 電量快用完時提醒
 Pause when one is taken out = 取下一只時暫停
 AirPods only. While AirPodsDesktop is running, it does this. = 僅限 AirPods。AirPodsDesktop 執行時由它處理。
+Shuffle = 隨機播放
+Repeat = 重複
+Wait before it opens = 開啟前等待
+Only while they are connected = 僅在連線時

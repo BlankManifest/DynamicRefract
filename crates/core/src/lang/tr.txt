@@ -577,3 +577,7 @@ The pill tells how full they are = Kapsül ne kadar dolu olduklarını söyler
 Warn when nearly empty = Pil bitmek üzereyken uyar
 Pause when one is taken out = Biri çıkarılınca duraklat
 AirPods only. While AirPodsDesktop is running, it does this. = Yalnızca AirPods. AirPodsDesktop çalışırken bunu o yapar.
+Shuffle = Karıştır
+Repeat = Yinele
+Wait before it opens = Açılmadan önce bekle
+Only while they are connected = Yalnızca bağlıyken

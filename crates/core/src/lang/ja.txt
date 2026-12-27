@@ -577,3 +577,7 @@ The pill tells how full they are = ピルに残量を表示します
 Warn when nearly empty = 残りわずかになったら知らせる
 Pause when one is taken out = 片方を外したら一時停止する
 AirPods only. While AirPodsDesktop is running, it does this. = AirPodsのみ。AirPodsDesktopの実行中はそちらが行います。
+Shuffle = シャッフル
+Repeat = リピート
+Wait before it opens = 開くまでの時間
+Only while they are connected = 接続中のみ

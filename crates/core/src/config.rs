@@ -105,6 +105,7 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Headphones,
 }
 
 impl Island {
@@ -122,6 +123,7 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Headphones,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -155,10 +157,12 @@ pub struct Headphones {
     pub low: bool,
     /// Music stops while one of a pair is out.
     pub pause: bool,
+    /// An island of their own, for as long as they are connected.
+    pub on_bar: bool,
 }
 impl Default for Headphones {
     fn default() -> Headphones {
-        Headphones { show: true, low: true, pause: true }
+        Headphones { show: true, low: true, pause: true, on_bar: true }
     }
 }
 
@@ -258,6 +262,8 @@ pub struct Home {
     pub calendar: bool,
     /// The pill turns into a player when it is pointed at.
     pub grow: bool,
+    /// So long the pointer rests on it first, in milliseconds.
+    pub grow_after: u32,
     pub focus_minutes: i64,
 }
 
@@ -371,7 +377,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Headphones, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -392,7 +398,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, grow: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, grow: true, grow_after: 700, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -487,12 +493,19 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        // It has a place even while nothing is connected: beside the status, away from the pill.
+        if !self.bar.order.contains(&Island::Headphones) {
+            let at = |i| self.bar.order.iter().position(|o| *o == i).unwrap_or(0);
+            let (status, pill) = (at(Island::Status), at(Island::Pill));
+            self.bar.order.insert(status + (status > pill) as usize, Island::Headphones);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        self.home.grow_after = self.home.grow_after.clamp(100, 3000);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -552,11 +565,20 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.tray_pins, ["guid:2222"]);
-        c.bar.order.rotate_left(1);
+        // Headphones and the icons go to the end, the icons last.
+        c.bar.order.rotate_left(2);
         c.bar.toggle_tray_pin("guid:2222");
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn headphones_find_a_place_away_from_the_pill() {
+        use Island::*;
+        let order = |s: &str| Config::parse(&format!("[bar]\norder = {s}")).bar.order;
+        assert_eq!(order("[\"apps\", \"pill\", \"status\", \"memory\"]"), [Apps, Pill, Status, Headphones, Memory]);
+        assert_eq!(order("[\"status\", \"pill\", \"apps\"]"), [Headphones, Status, Pill, Apps]);
+        assert_eq!(order("[\"headphones\", \"apps\", \"pill\", \"status\"]"), [Headphones, Apps, Pill, Status]);
     }
     #[test]
     fn languages_round_trip() {

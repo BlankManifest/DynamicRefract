@@ -575,3 +575,7 @@ The pill tells how full they are = Pilulka řekne, kolik mají energie
 Warn when nearly empty = Upozornit, když jsou skoro vybitá
 Pause when one is taken out = Pozastavit, když jedno vyndáte
 AirPods only. While AirPodsDesktop is running, it does this. = Jen AirPods. Když běží AirPodsDesktop, dělá to on.
+Shuffle = Náhodně
+Repeat = Opakovat
+Wait before it opens = Prodleva před otevřením
+Only while they are connected = Jen když jsou připojená

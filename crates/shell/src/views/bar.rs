@@ -145,6 +145,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Headphones => Some((super::buds::words(on_the_bar(st)?), Act::Toggle(What::Buds))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -240,6 +241,11 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
+/// Headphones that say how full they are, if they have a place on the bar.
+fn on_the_bar(st: &State) -> Option<&smooth_platform::buds::Headset> {
+    st.buds.as_ref().filter(|h| st.cfg.headphones.on_bar && !super::buds::levels(h).is_empty())
+}
+
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
@@ -272,6 +278,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Headphones => {
+            let Some(h) = on_the_bar(st) else { return };
+            f.gap(12.0);
+            f.icon(g::HEADPHONES, 14.0, c.dim);
+            for (mark, l) in super::buds::levels(h) {
+                f.gap(9.0);
+                if !mark.is_empty() {
+                    f.text(&mark, 12.5, 400, c.dim);
+                    f.gap(4.0);
+                }
+                let color = if l.percent <= 20 && !l.charging { c.bad } else { c.text };
+                f.sized(&smooth_core::i18n::percent(l.percent), "88%", 13.0, 600, color);
+                if l.charging {
+                    f.icon(g::BOLT, 10.0, c.good);
+                }
+            }
+            return f.gap(13.0);
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

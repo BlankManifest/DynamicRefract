@@ -576,3 +576,7 @@ The pill tells how full they are = 캡슐에 배터리 잔량을 표시합니다
 Warn when nearly empty = 배터리가 거의 없으면 알림
 Pause when one is taken out = 한쪽을 빼면 일시 정지
 AirPods only. While AirPodsDesktop is running, it does this. = AirPods 전용. AirPodsDesktop이 실행 중이면 그 앱이 처리합니다.
+Shuffle = 셔플
+Repeat = 반복
+Wait before it opens = 열리기 전 대기
+Only while they are connected = 연결되어 있을 때만

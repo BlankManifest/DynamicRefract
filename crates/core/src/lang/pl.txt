@@ -574,3 +574,7 @@ The pill tells how full they are = Pigułka mówi, ile mają baterii
 Warn when nearly empty = Ostrzegaj, gdy są prawie rozładowane
 Pause when one is taken out = Wstrzymaj po wyjęciu jednej
 AirPods only. While AirPodsDesktop is running, it does this. = Tylko AirPods. Gdy działa AirPodsDesktop, robi to on.
+Shuffle = Losowo
+Repeat = Powtarzaj
+Wait before it opens = Czekaj przed otwarciem
+Only while they are connected = Tylko gdy są połączone

@@ -295,8 +295,9 @@ impl App {
                 self.after(Tick::Tip, rest);
             }
         } else if self.shown.panel.is_none() && matches!(hit, Some((_, Slot::Bar(Island::Pill), _))) && spot.as_ref().is_some_and(|s| self.grows(&s.0)) {
-            // Long enough for a pointer that only passes by.
-            self.after(Tick::Tip, 140);
+            // Messages leave again soon; music stays, and a pointer that only passes by is no wish to see it.
+            let wait = if self.st.pill() == Pill::Media { self.st.cfg.home.grow_after as u64 } else { 250 };
+            self.after(Tick::Tip, wait);
         } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
             self.after(Tick::Tip, rest);
         }

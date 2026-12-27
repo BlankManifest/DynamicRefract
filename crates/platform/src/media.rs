@@ -7,6 +7,7 @@ use std::time::Instant;
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
+use windows::Media::MediaPlaybackAutoRepeatMode as Mode;
 use windows::Storage::Streams::*;
 
 type Session = GlobalSystemMediaTransportControlsSession;
@@ -17,6 +18,7 @@ pub struct Track {
     pub app: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub cover: Option<Arc<Pixels>>,
     pub playing: bool,
     /// Seconds at the moment `at`.
@@ -26,8 +28,26 @@ pub struct Track {
     pub can_next: bool,
     pub can_prev: bool,
     pub can_seek: bool,
+    /// `None`: this player does not offer it.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
     /// How many apps offer something to play.
     pub sources: usize,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+impl Repeat {
+    pub fn next(self) -> Repeat {
+        match self {
+            Repeat::Off => Repeat::All,
+            Repeat::All => Repeat::One,
+            Repeat::One => Repeat::Off,
+        }
+    }
 }
 impl Track {
     pub fn now(&self) -> f64 {
@@ -48,6 +68,7 @@ impl PartialEq for Track {
         same_cover
             && (&self.app, &self.title, &self.artist, self.playing, self.duration, self.can_next, self.can_prev, self.can_seek, self.sources)
                 == (&o.app, &o.title, &o.artist, o.playing, o.duration, o.can_next, o.can_prev, o.can_seek, o.sources)
+            && (&self.album, self.shuffle, self.repeat) == (&o.album, o.shuffle, o.repeat)
             && (self.now() - o.now()).abs() < 1.5
     }
 }
@@ -66,6 +87,8 @@ pub enum Cmd {
     Next,
     Prev,
     Seek(f64),
+    Shuffle(bool),
+    Repeat(Repeat),
     /// Follow the next app that has something to play.
     Other,
     Players,
@@ -199,7 +222,7 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>, String), sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
@@ -214,6 +237,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         title: song.0.clone(),
         artist: song.1.clone(),
         cover: song.2.clone(),
+        album: song.3.clone(),
         playing,
         position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
         duration: end.max(0.0),
@@ -221,6 +245,16 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
         can_seek: c.IsPlaybackPositionEnabled()? && end > 0.0,
+        shuffle: if c.IsShuffleEnabled()? { i.IsShuffleActive().and_then(|v| v.Value()).ok() } else { None },
+        repeat: if c.IsRepeatEnabled()? {
+            i.AutoRepeatMode().and_then(|v| v.Value()).ok().map(|m| match m {
+                Mode::Track => Repeat::One,
+                Mode::List => Repeat::All,
+                _ => Repeat::Off,
+            })
+        } else {
+            None
+        },
         sources,
     })
 }
@@ -242,7 +276,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }));
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
-        let mut song = (String::new(), String::new(), None);
+        let mut song = (String::new(), String::new(), None, String::new());
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
@@ -295,17 +329,26 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
+                    Cmd::Shuffle(on) => s.TryChangeShuffleActiveAsync(on).map(|_| ()),
+                    Cmd::Repeat(r) => s
+                        .TryChangeAutoRepeatModeAsync(match r {
+                            Repeat::Off => Mode::None,
+                            Repeat::All => Mode::List,
+                            Repeat::One => Mode::Track,
+                        })
+                        .map(|_| ()),
                     _ => Ok(()),
                 };
                 if cmd == Cmd::Song {
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
+                        let album = p.AlbumTitle().map(|t| t.to_string()).unwrap_or_default();
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));
                         // Keep the same picture object when nothing changed, so nothing is redrawn.
-                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
+                        let keep = song.0 == title && song.1 == artist && song.3 == album && song.2.as_deref() == new.as_ref();
                         if !keep {
-                            song = (title, artist, new.map(Arc::new));
+                            song = (title, artist, new.map(Arc::new), album);
                         }
                     }
                 }

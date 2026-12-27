@@ -111,6 +111,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.buds = Some(airpods());
             What::Buds
         }
+        "island-headphones" => {
+            st.buds = Some(airpods());
+            What::Island(Island::Headphones)
+        }
         "note" => {
             st.notes[0].body =
                 "Are we still on for tomorrow? I can bring the prints, and Ania asked whether the small room is free from ten. If not, we could meet downstairs and walk over together.".into();
@@ -181,6 +185,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "buds-bar" => {
+            st.buds = Some(airpods());
+            let at = st.cfg.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            st.cfg.bar.order.insert(at, Island::Headphones);
+            st.code = None;
+            return Some(vec![]);
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -603,6 +614,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),
+        album: "Long Way Round".into(),
+        shuffle: Some(true),
+        repeat: Some(os::media::Repeat::Off),
         cover: Some(cover),
         playing: true,
         position: 83.0,

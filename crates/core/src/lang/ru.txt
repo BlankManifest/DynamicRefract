@@ -574,3 +574,7 @@ The pill tells how full they are = Капсула покажет уровень 
 Warn when nearly empty = Предупреждать, когда почти разряжены
 Pause when one is taken out = Пауза, если вынуть один
 AirPods only. While AirPodsDesktop is running, it does this. = Только AirPods. Пока работает AirPodsDesktop, это делает он.
+Shuffle = Перемешать
+Repeat = Повтор
+Wait before it opens = Задержка перед открытием
+Only while they are connected = Только пока подключены
