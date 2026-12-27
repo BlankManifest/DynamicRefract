@@ -30,7 +30,7 @@ How long to rest is yours to choose, from 0.3 to 1 second.
 full-screen films too but never over games, and the bar comes when you touch the bottom edge. Right-click the bar and choose
 *Turn the notch on*; the same click turns it off again.
 
-![The island hanging from the top edge, with a download and the music](docs/images/notch.jpg)
+![The island hanging from the top edge, with an agent and a download](docs/images/notch.jpg)
 
 | | |
 |---|---|
@@ -134,7 +134,7 @@ Measured in daily use on a laptop with a Core Ultra 7 155H and one 2560×1600 sc
 
 | | |
 |---|---|
-| Program file | 4.3 MB |
+| Program file | 5 MB |
 | Private memory | 38 MB, and 2 MB for the process that guards the taskbar |
 | Processor with music playing and an agent at work | 2–4 % of one core of 22, most of it for the sound wave |
 | Reading what the agents do | 5 ms, and only when something has changed |
