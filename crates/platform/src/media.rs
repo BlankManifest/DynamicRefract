@@ -1,9 +1,9 @@
 //! What is playing, from whichever app plays it.
 use crate::image::{self, Pixels};
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::*;
@@ -280,6 +280,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
+        let mut tries = 0;
         let mut players = Vec::new();
         let mut sequence = 0;
         let mut all: Vec<Session> = vec![];
@@ -347,6 +348,9 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                         let new = p.Thumbnail().ok().and_then(|t| cover(&t));
                         // Keep the same picture object when nothing changed, so nothing is redrawn.
                         let keep = song.0 == title && song.1 == artist && song.3 == album && song.2.as_deref() == new.as_ref();
+                        if song.0 != title {
+                            tries = 0;
+                        }
                         if !keep {
                             song = (title, artist, new.map(Arc::new), album);
                         }
@@ -360,8 +364,14 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 last = now.clone();
                 post(now);
             }
-            cmd = match rx.recv() {
+            // A picture can be late, or fail to be read, and nobody tells when it is there.
+            let bare = tries < 3 && song.2.is_none() && !song.0.is_empty();
+            cmd = match if bare { rx.recv_timeout(Duration::from_secs(2)) } else { rx.recv().map_err(Into::into) } {
                 Ok(c) => c,
+                Err(RecvTimeoutError::Timeout) => {
+                    tries += 1;
+                    Cmd::Song
+                }
                 Err(_) => break,
             };
             // Players announce every change several times over.
