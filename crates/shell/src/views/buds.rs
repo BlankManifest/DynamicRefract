@@ -3,7 +3,7 @@ use crate::state::*;
 use crate::ui::{g, Kind, Ui};
 use smooth_core::buds::{look, name, single, Level};
 use smooth_core::color::Color;
-use smooth_core::i18n::{percent, tr};
+use smooth_core::i18n::{percent, span, tr};
 use smooth_core::{rect, Rect};
 use smooth_platform::buds::Headset;
 
@@ -74,6 +74,23 @@ pub fn color(ui: &Ui, percent: u8) -> Color {
         ui.c.good
     }
 }
+/// A word of warning, and which of the two it is about.
+pub fn low(h: &Headset) -> String {
+    let which = h.buds.as_ref().and_then(|b| b.emptier()).map(|left| if left { tr("Left") } else { tr("Right") });
+    match (which, h.percent()) {
+        (Some(w), Some(p)) => format!("{} · {w} {}", tr("Battery low"), percent(p)),
+        _ => tr("Battery low").into(),
+    }
+}
+/// The way to hear something in them, when the sound goes elsewhere.
+fn elsewhere(st: &State, h: &Headset) -> Option<String> {
+    let s = &st.sound;
+    if s.devices.iter().any(|d| d.id == s.device && d.headphones) {
+        return None;
+    }
+    let mut ears = s.devices.iter().filter(|d| d.headphones);
+    ears.clone().find(|d| !h.name.is_empty() && d.name.contains(&h.name)).or_else(|| ears.next().filter(|_| ears.next().is_none())).map(|d| d.id.clone())
+}
 /// For those who cannot see the rings.
 pub fn words(h: &Headset) -> String {
     let all: Vec<_> = parts(h).iter().filter_map(|p| Some(format!("{} {}", p.label, percent(p.level?.percent)))).collect();
@@ -104,9 +121,16 @@ pub fn draw(ui: &mut Ui) {
     }
     head.cut_left(13.0);
     ui.text(&h.name, rect(head.x, head.y + 2.0, head.w, 22.0), 15.0, 600, c.text);
-    let kind = h.model.and_then(name).filter(|n| *n != h.name);
-    ui.text(&kind.map_or(tr("Connected").to_string(), |k| format!("{} · {k}", tr("Connected"))), rect(head.x, head.y + 23.0, head.w, 18.0), 12.0, 400, c.dim);
-    let foot = a.cut_bottom(36.0);
+    let kind = h.model.and_then(name).filter(|n| *n != h.name).map(str::to_string);
+    let time = st.buds_left.filter(|s| *s >= 300).map(|s| tr("about {} left").replace("{}", &span(s / 300 * 300)));
+    let sub: Vec<_> = [Some(tr("Connected").to_string()), kind, time].into_iter().flatten().collect();
+    ui.text(&sub.join(" · "), rect(head.x, head.y + 23.0, head.w, 18.0), 12.0, 400, c.dim);
+    let mut foot = a.cut_bottom(36.0);
+    if let Some(id) = elsewhere(st, h) {
+        let left = foot.cut_left((foot.w - 8.0) / 2.0);
+        foot.cut_left(8.0);
+        ui.button(left, None, tr("Play sound here"), Kind::Primary, Act::Output(id));
+    }
     ui.button(foot, None, if st.calling == Some(h.container) { tr("One moment…") } else { tr("Disconnect") }, Kind::Normal, Act::Headset(h.container, false));
     a.cut_top(14.0);
     a.cut_bottom(14.0);

@@ -23,6 +23,12 @@ impl Buds {
     pub fn lowest(&self) -> Option<u8> {
         [self.left, self.right].into_iter().flatten().filter(|l| !l.charging).map(|l| l.percent).min()
     }
+    /// Which of the two that is, if the other one has more: `true` for the left one.
+    pub fn emptier(&self) -> Option<bool> {
+        let of = |l: Option<Level>| l.filter(|l| !l.charging).map(|l| l.percent);
+        let (l, r) = (of(self.left)?, of(self.right)?);
+        (l != r).then_some(l < r)
+    }
     fn worn(&self) -> usize {
         self.worn.iter().filter(|w| **w).count()
     }
@@ -186,21 +192,60 @@ impl Ears {
     }
 }
 
-/// Say it once when it gets low, and again only after it has been charged.
+/// Say it when it gets low and once more when it is nearly empty, and again only after it has been charged.
 #[derive(Default)]
 pub struct Low {
-    said: bool,
+    said: u8,
 }
 impl Low {
     pub fn change(&mut self, percent: Option<u8>) -> bool {
-        match percent {
-            Some(p) if p <= 20 => !std::mem::replace(&mut self.said, true),
+        let step = match percent {
+            Some(p) if p <= 10 => 2,
+            Some(p) if p <= 20 => 1,
             Some(p) if p > 30 => {
-                self.said = false;
-                false
+                self.said = 0;
+                0
             }
-            _ => false,
+            _ => 0,
+        };
+        let new = step > self.said;
+        self.said = self.said.max(step);
+        new
+    }
+}
+
+/// How long they are going to last, going by how fast they have been getting emptier. They tell it in steps of ten
+/// percent, so nothing can be said before the second step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drain {
+    /// What was last heard, and since when. The first thing heard may have been true for a while already.
+    last: Option<(u8, i64, bool)>,
+    /// Seconds for one percent.
+    pace: Option<f64>,
+}
+/// Longer than this for ten percent, and they were not in use.
+const RESTED: i64 = 3 * 3600;
+impl Drain {
+    /// `at` in seconds. How much time is left, if that can be told.
+    pub fn look(&mut self, percent: Option<u8>, at: i64) -> Option<i64> {
+        let p = percent?;
+        match self.last {
+            Some((was, since, whole)) if p < was => {
+                let time = at - since;
+                if whole && (1..RESTED).contains(&time) {
+                    let pace = time as f64 / (was - p) as f64;
+                    self.pace = Some(self.pace.map_or(pace, |old| (old + pace) / 2.0));
+                }
+                self.last = Some((p, at, true));
+            }
+            // Charged, or another pair.
+            Some((was, ..)) if p > was => *self = Drain { last: Some((p, at, false)), pace: None },
+            None => self.last = Some((p, at, false)),
+            _ => {}
         }
+        let since = self.last.map_or(at, |l| l.1);
+        // Not less than the last part of a step, however long that one takes.
+        self.pace.map(|pace| ((p as f64 * pace) as i64 - (at - since).min((9.0 * pace) as i64)).max(0))
     }
 }
 
@@ -293,8 +338,19 @@ mod tests {
         assert_eq!(e.change(Some(&worn(false, true)), &worn(true, true), true), None);
     }
     #[test]
+    fn how_long_they_last() {
+        let mut d = Drain::default();
+        assert_eq!((d.look(None, 0), d.look(Some(80), 0), d.look(Some(70), 900)), (None, None, None), "nobody knows since when it was 80");
+        assert_eq!(d.look(Some(60), 900 + 1800), Some(60 * 180));
+        assert_eq!(d.look(Some(60), 900 + 2400), Some(60 * 180 - 600));
+        assert_eq!(d.look(Some(60), 90_000), Some(60 * 180 - 1620), "never less than the step it is in");
+        assert_eq!(d.look(Some(50), 90_100), Some(50 * 180), "the night in a drawer does not count");
+        assert_eq!((d.look(Some(90), 90_200), d.look(Some(80), 90_300)), (None, None), "charged");
+    }
+    #[test]
     fn low_is_said_once() {
         let mut l = Low::default();
-        assert_eq!([Some(30), Some(20), Some(10), None, Some(20), Some(30), Some(20), Some(90), Some(20)].map(|p| l.change(p)), [false, true, false, false, false, false, false, false, true]);
+        assert_eq!([Some(30), Some(20), Some(10), None, Some(20), Some(30), Some(20), Some(90), Some(20)].map(|p| l.change(p)), [false, true, true, false, false, false, false, false, true]);
+        assert!(l.change(Some(10)), "and again when it is nearly empty");
     }
 }

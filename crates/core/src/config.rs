@@ -146,9 +146,26 @@ pub struct Config {
     pub alerts: Alerts,
     pub headphones: Headphones,
     pub live: Live,
+    pub notch: Notch,
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+}
+
+/// The pill away from the bar, at the top of the screen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notch {
+    pub on: bool,
+    /// It stays over films and other full-screen apps. Games are always left alone.
+    pub full_screen: bool,
+    /// The rest of the bar is only there when it is called.
+    pub hide_bar: bool,
+}
+impl Default for Notch {
+    fn default() -> Notch {
+        Notch { on: false, full_screen: true, hide_bar: true }
+    }
 }
 
 /// What the middle of the bar tells while it goes on.
@@ -159,10 +176,16 @@ pub struct Live {
     pub agents: bool,
     /// Claude Code, in the Claude app or anywhere else.
     pub claude: bool,
+    /// Files that are on their way here.
+    pub downloads: bool,
+    /// Files the Explorer copies or moves.
+    pub copies: bool,
+    /// Builds and tests, while a terminal or an editor is open.
+    pub builds: bool,
 }
 impl Default for Live {
     fn default() -> Live {
-        Live { agents: true, claude: true }
+        Live { agents: true, claude: true, downloads: true, copies: true, builds: true }
     }
 }
 
@@ -463,6 +486,32 @@ impl Ai {
     }
 }
 impl Config {
+    /// Is it part of the notch, and not of the bar?
+    pub fn notched(&self, i: Island) -> bool {
+        self.notch.on && matches!(i, Island::Pill | Island::Bubble(_))
+    }
+    /// The edge the bar is at. The top belongs to the notch while there is one.
+    pub fn edge(&self) -> Edge {
+        if self.notch.on {
+            Edge::Bottom
+        } else {
+            self.bar.edge
+        }
+    }
+    pub fn edge_of(&self, i: Island) -> Edge {
+        if self.notched(i) {
+            Edge::Top
+        } else {
+            self.edge()
+        }
+    }
+    pub fn hide(&self) -> Hide {
+        if self.notch.on && self.notch.hide_bar {
+            Hide::Always
+        } else {
+            self.bar.hide
+        }
+    }
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
         let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
@@ -492,6 +541,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             headphones: section(&t, "headphones"),
             live: section(&t, "live"),
+            notch: section(&t, "notch"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),

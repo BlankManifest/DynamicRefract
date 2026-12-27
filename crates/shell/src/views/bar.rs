@@ -139,6 +139,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Buds => (super::buds::words(st.buds.as_ref()?), Act::Open(What::Buds)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => live(LiveId::Media),
+            Pill::Work(id) => live(LiveId::Work(id)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -603,6 +604,15 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
+        // With the bar gone, this is the only clock.
+        Pill::Idle if st.cfg.notch.on => {
+            let day = Date::of(st.now);
+            f.gap(18.0);
+            f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
+            f.gap(8.0);
+            f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+            f.gap(18.0);
+        }
         Pill::Idle => {
             f.gap(18.0);
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
@@ -657,6 +667,19 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(14.0);
             f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
             f.gap(16.0);
+        }
+        Pill::Work(id) => {
+            let Some(w) = st.work(&id) else { return };
+            let (title, sub) = super::live::work(w);
+            f.gap(10.0);
+            f.add(28.0, |ui, r| super::live::progress(ui, w, r, 12.0));
+            f.gap(10.0);
+            let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).ceil() + 2.0;
+            f.add(w.clamp(90.0, 260.0), |ui, r| {
+                ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+            });
+            f.gap(18.0);
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
@@ -726,11 +749,11 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
             f.icon(g::HEADPHONES, 18.0, c.text);
             f.gap(13.0);
-            let sub = if st.buds_low { tr("Battery low") } else { tr("Connected") };
-            let w = f.sh.measure(&b.name, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).min(210.0).ceil() + 2.0;
+            let sub = if st.buds_low { super::buds::low(b) } else { tr("Connected").into() };
+            let w = f.sh.measure(&b.name, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).min(210.0).ceil() + 2.0;
             f.add(w, |ui, r| {
                 ui.text(&b.name, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
-                ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if st.buds_low { c.warn } else { c.dim });
+                ui.text(&sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, if st.buds_low { c.warn } else { c.dim });
             });
             if let Some(p) = b.percent() {
                 f.gap(14.0);

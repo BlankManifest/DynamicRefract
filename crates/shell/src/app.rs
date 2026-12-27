@@ -14,6 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::progress::{Kind, Work};
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -75,6 +76,8 @@ pub enum Tick {
     Github,
     Limits,
     Agents,
+    /// How far downloads, copies and builds are.
+    Work,
     /// Is there a new version?
     Update,
     /// What an update has left behind can go.
@@ -137,6 +140,7 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
+    pub work: Sender<os::work::Ask>,
     pub loader: Loader,
 }
 impl Services {
@@ -177,7 +181,14 @@ pub struct App {
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
     /// When T3 Code last wrote something.
-    agents_at: (Option<(u64, std::time::SystemTime)>, Option<u64>),
+    agents_at: (Option<(u64, std::time::SystemTime)>, Option<u64>, Option<std::time::SystemTime>),
+    /// The state of the folder for downloads, and how many more times to look there.
+    loads_at: (Option<std::time::SystemTime>, u8),
+    /// Windows in which files are copied, and since when.
+    copies: Vec<(isize, Instant)>,
+    /// Downloads and builds.
+    jobs: Vec<Work>,
+    drain: smooth_core::buds::Drain,
     // The pointer and the keyboard.
     pub hover: Option<(isize, Slot, Option<Place>)>,
     /// Where it is, on which input window.
@@ -277,6 +288,7 @@ impl App {
         st.screen = store::load(&file("screen.json"));
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
+        st.claude_asks = crate::install::claude_asks_us();
         st.autostart = crate::install::autostart();
         let to = Services {
             audio: audio::start(link.post(Msg::Sound)),
@@ -289,6 +301,7 @@ impl App {
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
+            work: os::work::start(link.post(Msg::Work)),
             loader: Loader::new(&link),
         };
         let mut a = App {
@@ -308,7 +321,11 @@ impl App {
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
-            agents_at: (None, None),
+            agents_at: (None, None, None),
+            loads_at: (os::work::folder().and_then(|f| os::work::stamp(&f)), 0),
+            copies: vec![],
+            jobs: vec![],
+            drain: Default::default(),
             hover: None,
             pointer: None,
             last: (0, 0),
@@ -373,7 +390,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Work, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -556,7 +573,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
-        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
+        let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave(&self.st) && !self.covered.contains(&s.m.id));
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
@@ -725,7 +742,7 @@ impl App {
             Tick::Agents if self.reads_agents() != (false, false) => {
                 let (t3, claude) = self.reads_agents();
                 let t3_at = os::agents::root().filter(|_| t3).and_then(|r| os::agents::stamp(&r));
-                let now = (t3_at, os::claude::root().filter(|_| claude).and_then(|r| os::claude::stamp(&r)));
+                let now = (t3_at, os::claude::root().filter(|_| claude).and_then(|r| os::claude::stamp(&r)), os::asks::stamp());
                 if now != self.agents_at {
                     self.agents_at = now;
                     jobs::agents(&self.link, t3, claude);
@@ -733,9 +750,10 @@ impl App {
                 self.after(Tick::Agents, 2000);
             }
             Tick::Agents => {
-                (self.agents_at, self.st.agents) = ((None, None), None);
+                (self.agents_at, self.st.agents) = ((None, None, None), None);
                 self.dirty |= topic::APPS | topic::PILL;
             }
+            Tick::Work => self.look_at_work(),
             Tick::Update => {
                 if self.st.cfg.general.updates && !self.st.update.busy() {
                     crate::update::look(&self.link);
@@ -1000,7 +1018,7 @@ impl App {
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
-                for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
+                for s in self.screens.iter().filter(|s| flat || s.has_wave(&self.st)) {
                     s.levels(&v, Duration::from_millis(60));
                 }
             }
@@ -1229,6 +1247,22 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Msg::Work(now) => {
+                self.jobs = now;
+                self.show_work();
+            }
+            Msg::Answered(id, done) => {
+                if let Err(e) = done {
+                    if st.answers(&id) {
+                        st.answering = None;
+                    }
+                    self.say(tr("That did not work"), &e);
+                    self.dirty |= topic::PILL;
+                }
+                // What comes of it is written down a moment later.
+                self.agents_at = (None, None, None);
+                self.after(Tick::Agents, 400);
+            }
             Msg::Agents(now) => {
                 if now != st.agents {
                     self.agents(now);
@@ -1395,11 +1429,13 @@ impl App {
         let other = which(&old) != which(&self.st.buds);
         if other {
             (self.ears, self.low, self.st.buds_until, self.st.calling) = (Default::default(), Default::default(), None, None);
+            self.drain = Default::default();
             if matches!(self.panel(), Some(What::Quick(_))) {
                 let _ = self.to.net.send(net::Cmd::Devices);
             }
         }
         if let Some(h) = &self.st.buds {
+            self.st.buds_left = self.drain.look(h.percent(), util::now());
             let low = self.low.change(h.percent());
             if other && met && cfg.show || low && cfg.low {
                 self.st.buds_low = low;
@@ -1504,8 +1540,8 @@ impl App {
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
         let c = &self.st.cfg;
-        wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && c.general.replace_taskbar && !self.run.trial;
+        wins::FOLLOW.store(c.hide() == Hide::Covered, Relaxed);
+        let on = c.bar.reserve_space && c.hide() == Hide::Never && c.general.replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
@@ -1610,7 +1646,7 @@ impl App {
         self.reached.clear();
         for s in &self.screens {
             let reaches = |w: &wins::Win| !w.minimized && wins::reaches(w.hwnd, s.m.id, s.area(&self.st));
-            if self.st.cfg.bar.hide == Hide::Covered && self.st.wins.iter().any(reaches) {
+            if self.st.cfg.hide() == Hide::Covered && self.st.wins.iter().any(reaches) {
                 self.reached.push(s.m.id);
             }
             // What is in front on that screen decides, not only what has the keyboard.
@@ -1663,7 +1699,7 @@ impl App {
             let full = self.covered.contains(&id) || self.game && self.covered.is_empty();
             self.screens[n].keep_off(&self.st, full);
             let s = &self.screens[n];
-            let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
+            let away = full || self.st.cfg.hide() == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
             if away && !full && s.side == Side::Here && self.revealed.is_none() && self.near(s) {
                 self.revealed = Some(id);
@@ -1672,9 +1708,17 @@ impl App {
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| in_the_middle(&p.what));
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
-            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
-            // What the pill grows into can float there while the other islands stay hidden.
-            let shot = panel.is_some() && matches!(self.panel(), Some(What::Shot | What::Note | What::Player | What::Agent(_) | What::Buds));
+            let own = self.st.cfg.notch.on;
+            // A menu of the notch does not call the bar.
+            let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id && !(own && p.from.cy() < s.ctx.h / 2.0));
+            // What the pill grows into can float there while the other islands stay hidden. Of the notch that is everything
+            // but Start, which is where the apps are.
+            let shot = panel.is_some()
+                && match self.panel() {
+                    Some(What::Start) => false,
+                    Some(w) if own => crate::overlay::panel_owner(&self.st, w).is_some_and(|i| self.st.cfg.notched(i)),
+                    w => matches!(w, Some(What::Shot | What::Note | What::Player | What::Lists | What::Agent(_) | What::Buds)),
+                };
             // Nor does the pill, while it is pointed at.
             let pointed = s.side == Side::Pill && matches!(self.hover, Some((w, Slot::Bar(Island::Pill), _)) if w == s.input);
             let side = Side::of(Scene {
@@ -1682,11 +1726,13 @@ impl App {
                 revealed: self.revealed == Some(id),
                 used: panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
-                news: pointed || shot || self.news(full),
+                news: !own && (pointed || shot || self.news(full)),
             });
-            if s.side != side {
+            let held = matches!(self.hover, Some((w, Slot::Bar(i), _)) if w == s.input && self.st.cfg.notched(i));
+            let notch = own && (!full || self.st.cfg.notch.full_screen && !self.game || panel.is_some() && !cargo || held || self.news(full));
+            if (s.side, s.notch) != (side, notch) {
                 let from = self.along(&self.screens[n]);
-                self.screens[n].step_aside(&self.st, self.motion, side, from);
+                self.screens[n].step_aside(&self.st, self.motion, side, notch, from);
                 self.dirty |= topic::CLOCK;
             }
             if pointed {
@@ -1712,7 +1758,7 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.edge() == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
@@ -1842,10 +1888,11 @@ impl App {
     fn lingers(&self) -> bool {
         let Some(p) = &self.shown.panel else { return false };
         let Some(s) = self.screen(p.monitor) else { return false };
-        let slot = crate::overlay::panel_owner(&self.st, &p.what).filter(|i| s.surface(Slot::Bar(*i)).is_some_and(|f| f.what == p.what)).map_or(Slot::Pop, Slot::Bar);
+        let owner = crate::overlay::panel_owner(&self.st, &p.what);
+        let slot = owner.filter(|i| s.surface(Slot::Bar(*i)).is_some_and(|f| f.what == p.what)).map_or(Slot::Pop, Slot::Bar);
         let (sx, sy) = self.pointer();
         let (x, y) = s.desktop_point(sx, sy);
-        let edge = self.st.cfg.bar.edge;
+        let edge = owner.map_or(self.st.cfg.edge(), |i| self.st.cfg.edge_of(i));
         crate::layout::holds(p.from, 0.0, edge, x, y) || s.surface(slot).is_some_and(|f| crate::layout::holds(f.rect, 10.0, edge, x, y))
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
@@ -1875,6 +1922,9 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Lists => {
+                let _ = self.to.spotify.send(spotify::Cmd::Lists);
+            }
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
@@ -2202,6 +2252,78 @@ impl App {
             }
         }
     }
+    /// Downloads, copies and builds. Looking costs nothing as long as there are none.
+    fn look_at_work(&mut self) {
+        let live = self.st.cfg.live.clone();
+        if !(live.downloads || live.copies || live.builds) {
+            (self.copies, self.jobs) = (vec![], vec![]);
+            return self.show_work();
+        }
+        self.after(Tick::Work, if self.st.work.is_empty() { 2000 } else { 1000 });
+        if self.game {
+            return;
+        }
+        let copying: Vec<isize> = self.st.wins.iter().filter(|w| live.copies && w.exe.to_lowercase().ends_with("\\explorer.exe") && wins::copies_files(w.hwnd)).map(|w| w.hwnd).collect();
+        self.copies.retain(|c| copying.contains(&c.0));
+        for h in copying {
+            if !self.copies.iter().any(|c| c.0 == h) {
+                self.copies.push((h, Instant::now()));
+            }
+        }
+        if live.downloads {
+            let at = os::work::folder().and_then(|f| os::work::stamp(&f));
+            if at != self.loads_at.0 {
+                // One that has just begun is not told at once.
+                self.loads_at = (at, 4);
+            }
+        }
+        let downloads = live.downloads && (self.loads_at.1 > 0 || self.jobs.iter().any(|w| w.kind == Kind::Download));
+        self.loads_at.1 = self.loads_at.1.saturating_sub(1);
+        let builds = live.builds && self.st.wins.iter().any(|w| smooth_core::progress::workshop(&w.exe));
+        if downloads || builds || !self.jobs.is_empty() {
+            let _ = self.to.work.send(os::work::Ask { downloads, builds });
+        }
+        self.show_work();
+    }
+    fn show_work(&mut self) {
+        // The window has been there for a moment before it says how far it is.
+        let copies = self.copies.iter().filter(|c| c.1.elapsed().as_secs() >= 2).map(|(h, since)| Work {
+            id: format!("copy:{h}"),
+            kind: Kind::Copy,
+            title: String::new(),
+            done: smooth_core::progress::percent(&wins::title(*h)),
+            size: 0,
+            speed: 0,
+            seconds: since.elapsed().as_secs() as i64,
+            over: None,
+            path: String::new(),
+            window: *h,
+            pid: 0,
+        });
+        // Most is changed by the percent; the seconds alone are of interest only for a build.
+        let now: Vec<Work> = copies.chain(self.jobs.iter().cloned()).map(|w| Work { seconds: if w.kind == Kind::Build { w.seconds } else { 0 }, ..w }).collect();
+        if now != self.st.work {
+            self.st.work = now;
+            self.dirty |= topic::PILL;
+        }
+    }
+    /// Take the user to what is being done.
+    pub fn open_work(&mut self, id: &str, at: crate::acts::At) {
+        let Some(w) = self.st.work(id).cloned() else { return };
+        if w.window != 0 {
+            return self.act(Act::Window(w.window), at);
+        }
+        if w.pid != 0 {
+            let line = os::stats::line_of(w.pid);
+            if let Some(h) = line.iter().find_map(|p| self.st.wins.iter().find(|w| w.pid == *p)).map(|w| w.hwnd) {
+                self.act(Act::Window(h), at);
+            }
+        } else if !w.path.is_empty() {
+            self.act(Act::Reveal(w.path), at);
+        } else if let Some(f) = os::work::folder() {
+            self.act(Act::Url(f.to_string_lossy().into_owned()), at);
+        }
+    }
     /// Whose agents are of interest: those of T3 Code, those of Claude.
     fn reads_agents(&self) -> (bool, bool) {
         let c = &self.st.cfg;
@@ -2215,6 +2337,14 @@ impl App {
     /// Agents have moved on. What matters most is told, unless the user is looking at T3 Code anyway.
     fn agents(&mut self, now: Option<Vec<Agent>>) {
         let was = std::mem::replace(&mut self.st.agents, now);
+        let asks: Vec<String> = self.st.agents.iter().flatten().filter_map(|a| Some(a.ask.as_ref()?.id.clone())).collect();
+        self.st.asked.retain(|id, _| asks.contains(id));
+        if self.st.answering.as_ref().is_some_and(|(id, _)| !asks.contains(id)) {
+            self.st.answering = None;
+        }
+        for id in asks {
+            self.st.asked.entry(id).or_insert_with(Instant::now);
+        }
         // A step more concerns the pill alone; the icons only show who waits.
         let waits = |all: &Option<Vec<Agent>>| all.iter().flatten().filter(|a| a.phase.waits()).count();
         self.dirty |= if waits(&was) == waits(&self.st.agents) { topic::PILL } else { topic::APPS | topic::PILL };
@@ -2355,7 +2485,7 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
-        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
+        if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.notch.on != now.notch.on || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();
             // Stay in the settings while trying things out.
@@ -2365,7 +2495,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.notch.clone())
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2393,6 +2523,7 @@ impl App {
         }
         if was.alerts.agents != now.alerts.agents || was.live != now.live {
             self.after(Tick::Agents, 0);
+            self.after(Tick::Work, 0);
         }
         if was.ai != now.ai {
             self.after(Tick::Limits, 0);

@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
+use smooth_core::asks::Answer;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
@@ -8,6 +9,7 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::live::{arrange, Live};
+use smooth_core::progress::Work;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -37,6 +39,8 @@ pub enum What {
     Note,
     /// The song in the pill, with everything to steer it.
     Player,
+    /// The playlists it can be put in.
+    Lists,
     /// An agent, step by step.
     Agent(String),
     /// Headphones: how full each part is.
@@ -209,8 +213,14 @@ pub enum Act {
     Live(LiveId),
     /// Show a thread of T3 Code, or the window Claude works in.
     Agent(String),
+    /// Answer what an agent has asked: the agent, the question, the answer.
+    Answer(String, String, Answer),
+    /// Let Claude Code ask us, or no longer.
+    ClaudeAsks(bool),
     /// Put the song in Liked Songs, or take it out.
     Like(bool),
+    /// Put it in a playlist.
+    AddTo(String),
     /// Sign in to Spotify, or out.
     Spotify(bool),
     NoteDismiss(u32),
@@ -375,6 +385,8 @@ pub enum LiveId {
     Agent(String),
     Media,
     Timer,
+    /// A download, a copy or a build.
+    Work(String),
     Event,
     /// A login code that has had its time in the pill.
     Code,
@@ -387,6 +399,8 @@ pub enum Pill {
     Pair(LiveId, LiveId),
     /// An agent alone.
     Agent(String),
+    /// A download, a copy or a build.
+    Work(String),
     Volume,
     /// Headphones have come, or are nearly empty.
     Buds,
@@ -437,6 +451,8 @@ pub struct State {
     /// So long the pill tells of them, and whether because they are nearly empty.
     pub buds_until: Option<Instant>,
     pub buds_low: bool,
+    /// So many seconds they are going to last, if that can be told.
+    pub buds_left: Option<i64>,
     /// These are on their way here, or away.
     pub calling: Option<u128>,
     pub battery: Option<os::power::Battery>,
@@ -461,6 +477,13 @@ pub struct State {
     pub spread: HashSet<String>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
+    /// When each of their questions was first shown here.
+    pub asked: HashMap<String, Instant>,
+    /// The one that is just being answered.
+    pub answering: Option<(String, Instant)>,
+    /// Claude Code asks us too.
+    pub claude_asks: bool,
+    pub work: Vec<Work>,
     /// The activity the user has brought to the front.
     pub lead: Option<LiveId>,
     pub spotify: os::spotify::Spotify,
@@ -525,6 +548,10 @@ impl State {
             active: 0,
             attention: Default::default(),
             agents: None,
+            asked: HashMap::new(),
+            answering: None,
+            claude_asks: false,
+            work: vec![],
             lead: None,
             spotify: Default::default(),
             tasks: vec![],
@@ -543,6 +570,7 @@ impl State {
             buds: None,
             buds_until: None,
             buds_low: false,
+            buds_left: None,
             calling: None,
             battery: None,
             screens: vec![],
@@ -694,6 +722,7 @@ impl State {
                 (Some(LiveId::Media), _) => Pill::Media,
                 (Some(LiveId::Event), _) => self.next_event().map_or(Pill::Idle, |(start, title)| Pill::Next(start, title.into())),
                 (Some(LiveId::Agent(id)), _) => Pill::Agent(id),
+                (Some(LiveId::Work(id)), _) => Pill::Work(id),
                 _ => Pill::Idle,
             }
         }
@@ -717,7 +746,7 @@ impl State {
         for a in self.agents.iter().flatten().filter(shown).filter(|a| a.phase == Phase::Working || a.phase.waits()) {
             // One of them is in front, the others after everything else.
             let first = !v.iter().any(|l: &Live<LiveId>| l.rank == 0);
-            let rank = if a.tells() && first { 0 } else { 4 };
+            let rank = if a.tells() && first { 0 } else { 5 };
             v.push(Live { waits: a.phase.waits(), ..live(LiveId::Agent(a.id.clone()), rank, a.tells()) });
         }
         if let Some(t) = &self.track {
@@ -726,8 +755,9 @@ impl State {
         if self.timer.is_some() {
             v.push(live(LiveId::Timer, 2, true));
         }
+        v.extend(self.work.iter().map(|w| live(LiveId::Work(w.id.clone()), 3, true)));
         if self.next_event().is_some() {
-            v.push(live(LiveId::Event, 3, true));
+            v.push(live(LiveId::Event, 4, true));
         }
         if code && self.offers_code() && !self.code_fresh() {
             v.push(live(LiveId::Code, 0, false));
@@ -747,6 +777,13 @@ impl State {
     }
     pub fn agent(&self, id: &str) -> Option<&Agent> {
         self.agents.iter().flatten().find(|a| a.id == id)
+    }
+    /// Is this question just being answered? Not for ever, should the answer get lost.
+    pub fn answers(&self, ask: &str) -> bool {
+        self.answering.as_ref().is_some_and(|(id, t)| id == ask && t.elapsed() < Duration::from_secs(15))
+    }
+    pub fn work(&self, id: &str) -> Option<&Work> {
+        self.work.iter().find(|w| w.id == id)
     }
     /// The program an agent belongs to, if it is installed.
     pub fn app_of(&self, a: &Agent) -> Option<&os::apps::App> {
@@ -775,7 +812,12 @@ impl State {
         match self.pill() {
             Pill::Shot => Some(What::Shot),
             Pill::Buds => Some(What::Buds),
-            Pill::Toast if self.cfg.alerts.grow && self.toast.as_ref().is_some_and(|t| t.to == To::Sender && !t.note.aumid.is_empty()) => Some(What::Note),
+            // What it asks can be answered there.
+            Pill::Toast if self.cfg.alerts.grow => match self.toast.as_ref().map(|t| &t.to)? {
+                To::Thread(id) => (self.place_of(&LiveId::Agent(id.clone())) == Island::Pill && self.agent(id).is_some_and(|a| a.phase.waits())).then(|| What::Agent(id.clone())),
+                To::Sender => self.toast.as_ref().filter(|t| !t.note.aumid.is_empty()).map(|_| What::Note),
+                To::Update => None,
+            },
             _ => None,
         }
     }
@@ -860,6 +902,7 @@ mod tests {
     #[test]
     fn activities_share_the_middle() {
         use smooth_core::agents::{Doing, Step, Work};
+        use smooth_core::progress::{Kind, Work as Job};
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let step = Step { doing: Doing::Search, what: String::new(), from: 1, to: None };
         let agent = |id: &str, steps| Agent { id: id.into(), phase: Phase::Working, work: Work { steps, ..Default::default() }, ..Default::default() };
@@ -877,6 +920,10 @@ mod tests {
         assert_eq!((st.place_of(&id("b")), st.place_of(&id("a"))), (Island::Bubble(0), Island::Pill));
         st.lead = Some(id("b"));
         assert_eq!((st.pill(), st.bubbles()), (Pill::Pair(id("b"), id("a")), vec![LiveId::Timer]));
+        // A download comes after all that has more to say.
+        st.work = vec![Job { id: "d".into(), kind: Kind::Download, title: "a.zip".into(), done: Some(0.5), size: 1, speed: 1, seconds: 9, over: None, path: String::new(), window: 0, pid: 0 }];
+        assert_eq!(st.bubbles(), [LiveId::Timer, LiveId::Work("d".into())]);
+        st.work.clear();
         // A code has the pill for a moment, then waits beside it.
         let code = |left| Some(Code { digits: "123456".into(), from: String::new(), copied: false, until: Instant::now() + Duration::from_secs(left) });
         st.code = code(45);

@@ -4,6 +4,7 @@
 //! Nothing here knows about the interface.
 pub mod agents;
 pub mod apps;
+pub mod asks;
 pub mod audio;
 pub mod buds;
 pub mod claude;
@@ -25,6 +26,7 @@ pub mod util;
 pub mod wallpaper;
 pub mod web;
 pub mod wins;
+pub mod work;
 
 use std::sync::Arc;
 

@@ -240,8 +240,16 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            l.section(tr("Notch"));
+            l.toggle(tr("Notch at the top"), tr("The pill and what goes on stay in sight there"), cfg.notch.on, |c| c.notch.on ^= true);
+            if cfg.notch.on {
+                l.toggle(tr("Over full-screen apps too"), tr("Films and browsers; never games"), cfg.notch.full_screen, |c| c.notch.full_screen ^= true);
+                l.toggle(tr("Hide the rest of the bar"), tr("Touch the bottom edge to bring it back"), cfg.notch.hide_bar, |c| c.notch.hide_bar ^= true);
+            }
             l.section(tr("Position"));
-            l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            if !cfg.notch.on {
+                l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(
@@ -251,13 +259,18 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
-            l.pick(
-                tr("Hide by itself"),
-                tr("Touch the screen edge to bring it back"),
-                picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
-            );
+            let all_hidden = cfg.notch.on && cfg.notch.hide_bar;
+            if !all_hidden {
+                l.pick(
+                    tr("Hide by itself"),
+                    tr("Touch the screen edge to bring it back"),
+                    picks!(cfg.bar.hide, bar.hide; tr("Never") => Hide::Never, tr("When in the way") => Hide::Covered, tr("Always") => Hide::Always),
+                );
+            }
             match cfg.bar.hide {
+                _ if all_hidden => {}
                 Hide::Never => l.toggle(tr("Keep space for the bar"), tr("Maximised windows end above it"), cfg.bar.reserve_space, |c| c.bar.reserve_space ^= true),
+                _ if cfg.notch.on => {}
                 Hide::Covered => l.note(tr("The bar leaves while a window reaches it. The pill still comes out for notifications, codes and the volume.")),
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
@@ -294,6 +307,10 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Two at once share the pill, others and those with nothing to tell sit beside it. Point at one to see more."));
             l.toggle("T3 Code", tr("What its agents are working on"), cfg.live.agents, |c| c.live.agents ^= true);
             l.toggle("Claude", tr("What Claude Code is working on, also in the Claude app"), cfg.live.claude, |c| c.live.claude ^= true);
+            l.switch(tr("Answer Claude Code from here"), tr("Adds a hook to its settings, and takes it out again"), st.claude_asks, Act::ClaudeAsks(!st.claude_asks));
+            l.toggle(tr("Downloads"), tr("Asks your browsers only how large a file is going to be"), cfg.live.downloads, |c| c.live.downloads ^= true);
+            l.toggle(tr("File transfers"), tr("What the Explorer copies and moves"), cfg.live.copies, |c| c.live.copies ^= true);
+            l.toggle(tr("Builds and tests"), tr("While a terminal or an editor is open"), cfg.live.builds, |c| c.live.builds ^= true);
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -309,6 +326,10 @@ fn rows(l: &mut List, p: Page) {
             l.section("Spotify");
             use smooth_platform::spotify::Access;
             match st.spotify.access {
+                Access::On if st.spotify.narrow => {
+                    l.button(tr("Sign in again"), tr("For the next songs and your playlists"), tr("Connect"), Act::Spotify(true));
+                    l.button("Spotify", tr("Connected"), tr("Disconnect"), Act::Spotify(false));
+                }
                 Access::On => l.button("Spotify", tr("Connected"), tr("Disconnect"), Act::Spotify(false)),
                 a => {
                     l.note(tr(

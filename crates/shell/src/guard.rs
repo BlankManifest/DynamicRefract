@@ -78,6 +78,10 @@ fn name(dir: &Path) -> HSTRING {
     let id = dir.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
 }
+/// Is the bar running?
+pub fn here() -> bool {
+    runs(&util::data_dir())
+}
 fn runs(dir: &Path) -> bool {
     unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name(dir)).map(|m| CloseHandle(m)).is_ok() }
 }

@@ -26,12 +26,23 @@ headphones that connect take the island for a few seconds, then hand it back.
 **Point at it and it grows.** Rest the pointer on an activity and it opens where it is. Click a bubble to bring it to the front.
 How long to rest is yours to choose, from 0.3 to 1 second.
 
+**At the top, if you like.** One switch moves the island to the top edge of the screen, like the notch of a phone. It stays in sight there, over
+full-screen films too but never over games, and the bar comes when you touch the bottom edge. Right-click the bar and choose
+*Turn the notch on*; the same click turns it off again.
+
+![The island hanging from the top edge, with a download and the music](docs/images/notch.jpg)
+
 | | |
 |---|---|
 | ![An agent with its last steps, how long each took, and what it has done in all](docs/images/agent.jpg) | ![The player with playlist, shuffle, repeat and a heart for Liked Songs](docs/images/player.jpg) |
-| **Agents, step by step.** What an agent in T3 Code or Claude Code is doing now, its last steps, and how much it has run and changed. | **A player worth opening.** Cover, album, seeking, shuffle and repeat. With Spotify connected also the playlist, and a heart for Liked Songs. |
+| **Agents, step by step.** What an agent in T3 Code or Claude Code is doing now, its last steps, and how much it has run and changed. | **A player worth opening.** Cover, album, seeking, shuffle and repeat. With Spotify connected also the playlist, the next three songs, a heart for Liked Songs, and a plus that puts the song in one of your playlists. |
+| ![An agent asks whether it may run a command, with buttons to allow or deny it](docs/images/answer.jpg) | ![A question from an agent with three answers to choose from](docs/images/question.jpg) |
+| **Answer an agent where it asks.** Read the whole command, then allow or deny it, without looking for its window. | **Or pick an answer.** What cannot be answered from here opens the right place with one click. |
 | ![AirPods with the levels of both sides and the case](docs/images/headphones.jpg) | ![A message, readable in full, with buttons to open or dismiss it](docs/images/message.jpg) |
-| **Headphones.** They show up when they connect, with the charge of each side and the case for AirPods, which also stays on the bar as a small widget. | **Messages in full.** Read a notification to the end where it appeared, then open it, dismiss it, or mute the app it came from. |
+| **Headphones.** They show up when they connect, with the charge of each side and the case for AirPods, which also stays on the bar as a small widget. They warn at 20 % and again at 10 %, and tell about how long they will last. | **Messages in full.** Read a notification to the end where it appeared, then open it, dismiss it, or mute the app it came from. |
+
+**What takes a while** is in the island too: downloads with the time that is left, files the Explorer copies, and builds and tests
+started from a terminal or an editor, with a word when they are done or have failed.
 
 ## The rest of the bar
 
@@ -97,7 +108,17 @@ Spotify itself, which asks for a Premium account and an app of your own. That ta
 3. Copy the app's *Client ID* into the settings. The client secret is not needed.
 4. Press *Connect* and agree in the browser. Spotify asks again after about six months.
 
-Playlists that Spotify makes itself may not tell their name.
+Playlists that Spotify makes itself may not tell their name. If you connected before the next songs and playlists were there, press *Sign in again* once.
+
+### Answering agents
+
+Questions from **T3 Code** can be answered right away. Its own command line does the answering, so nothing has to be set up. It takes one
+question at a time with one answer; anything else opens T3 Code.
+
+Permissions come from **Claude Code**, in a terminal, in the Claude app, or inside T3 Code. Switch on *Settings → Home panel → Answer Claude Code
+from here*. That adds a [hook](https://code.claude.com/docs/en/hooks) to `~/.claude/settings.json`, and switching it off takes the hook out again. The
+usual dialog still appears, and whichever is answered first counts. A command that is too long to show in full, or that has invisible
+characters in it, can only be answered where it was asked.
 
 ## Safe to try
 
@@ -127,7 +148,7 @@ No telemetry and no account. These leave your computer, and all but the first on
 | | |
 |---|---|
 | New versions | a question to GitHub a few times a day; can be switched off under *Settings → About* |
-| Spotify | which song is playing, its cover, and whether you like it, from and to your own account |
+| Spotify | which song is playing, what comes next, its cover, whether you like it, and your playlists, from and to your own account |
 | Weather | the town you typed, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page |
 | Calendars, AI plan limits | the addresses you add |
@@ -135,7 +156,9 @@ No telemetry and no account. These leave your computer, and all but the first on
 These stay on it:
 
 - **Agents** are read from the files T3 Code and Claude Code keep on your computer: titles, states, and the kind of each step with the
-  name of its file or command. Never what was said. Each of the two has a switch under *Settings → Home panel*.
+  name of its file or command. Of what is said only the question or the command an agent is waiting on. Each of the two has a switch under *Settings → Home panel*.
+- **Downloads** are seen in your Downloads folder. Browsers built on Chromium are asked how large the file is going to be: from their history only the
+  entries of downloads that are under way are read. This too has a switch.
 - **The Spotify sign-in** is stored encrypted for your Windows account. The program never sees your password.
 - **AirPods** announce their charge over Bluetooth, and the program listens while they are connected.
 - **Login codes** are found in notifications on your computer and are not written to the disk unless you pin one.
@@ -147,11 +170,13 @@ These stay on it:
   the same over the desktop, and costs less.
 - While a program that runs as administrator is in front, the Windows key and Alt+Tab behave as usual.
 - Ordinary chats in the Claude app cannot be seen, only Claude Code, in a terminal or in the app.
+- Noise cancelling of AirPods cannot be switched. Windows only lets a driver speak to them that way, and this program installs none.
+- Permissions of agents in T3 Code that are not Claude can be seen, but only answered there.
+- Builds tell how long they have been going on, not how far they are. Those an agent runs belong to the agent and are not shown twice.
 - Touch screens and ARM64 have not been tried.
 
 ## Plans
 
-- The island alone, at the top of the screen and always there, with the bar hidden.
 - A bar that shrinks to something small when it is not needed.
 - A liquid glass look.
 
@@ -162,7 +187,7 @@ who built the shell this stands on: the bar, Start, Alt+Tab, the clipboard, the 
 If you want a calm, finished-looking taskbar for Windows 11, start there.
 
 What this fork has added since December 2026: the island with several activities, agents step by step, notifications and the player that grow out of
-the island, headphones, Spotify, and running as a program of its own beside Smooth. Problems with this version belong
+the island, the notch, answering agents, downloads and builds, headphones, Spotify, and running as a program of its own beside Smooth. Problems with this version belong
 [here](https://github.com/BlankManifest/DynamicRefract/issues), not with Smooth.
 
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why, [CONTRIBUTING.md](CONTRIBUTING.md) how to change it.

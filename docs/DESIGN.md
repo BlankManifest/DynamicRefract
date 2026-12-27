@@ -226,6 +226,30 @@ understand is the same as none.
 Those of Claude Code come from the records it writes for each session, also when it runs inside the Claude app. Sessions that T3 Code started are
 left out, as T3 Code tells of them itself. From both we take the kind of each step and the name of its file or command, never what was said.
 
+What an agent asks is the exception, as nobody can answer what they cannot read. `core/asks.rs` turns it into one shape, with the way an answer takes:
+
+- **T3 Code** takes the answer to a question from its own command line (`t3 thread send`). If nothing were asked any more, the answer would become a new
+  message, so the question is looked up once more right before. Its command line cannot give permissions.
+- **Claude Code** asks its `PermissionRequest` hooks beside showing its dialog, and takes whichever answer comes first. Once the user has switched that on,
+  `DynamicRefract --claude-asks` is such a hook. It writes the request to `asks` in the data folder and waits for an answer beside it. It ends without a word when the bar is not
+  running, when the session has gone on, or after ten minutes. Sessions inside T3 Code are found by their number.
+
+Only what is shown in full can be allowed: long commands, invisible characters and wide gaps lead to the place where it was asked. A question that has only just taken the
+place of another does not take a click yet.
+
+## Work that takes a while
+
+`platform/work.rs` looks when it is asked, and it is asked only if there may be something: when the time of the Downloads folder has changed, or while a window of a terminal
+or an editor is open. A download is a file with an ending of the browser's own; how large it is going to be stands in the browser's history, which is
+opened read-only and unlocked, and only for downloads under way. A build is a process whose command line says so; its exit code tells how it went. What
+agents start is left out. How far the Explorer has got with copying is in the title of its window. The rules are in `core/progress.rs`.
+
+## The notch
+
+With `notch.on` the pill and its bubbles are a row of their own at the top edge, on the same pair of windows as everything else. The rest of the bar keeps its edge and hides
+as it would with *Always hide*. The glass of the pill reaches beyond the edge of the screen, so that it hangs there without upper corners. What grows out of it grows
+downwards. In a game nothing is shown.
+
 Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
 `wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. That there is one shows in the size and
 the time of that file and its write-ahead log: asking Windows for the list takes several calls into another process for every notification in it, which with
@@ -281,6 +305,7 @@ In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
 | `timer.json` | there only during an update: the timer that was running |
 | `update.json` | which version ran last, and which one you have been told about |
 | `claude.json` | the last plan limits Claude Code reported |
+| `asks` | what Claude Code waits for at this moment, if it may ask here |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.

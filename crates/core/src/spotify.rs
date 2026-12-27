@@ -5,8 +5,8 @@ use serde_json::Value;
 /// Where the browser comes back to after signing in. It has to be written down like this in the user's app at Spotify.
 pub const RETURN: &str = "http://127.0.0.1:43110/callback";
 pub const PORT: u16 = 43110;
-/// No more than what is needed: see the song, see the playlist it is from, like it.
-const SCOPES: &str = "user-read-currently-playing user-library-read user-library-modify playlist-read-private";
+/// No more than what is needed: see the song and those after it, see the playlists, like it, put it in a playlist.
+const SCOPES: &str = "user-read-currently-playing user-library-read user-library-modify playlist-read-private user-read-playback-state playlist-modify-private playlist-modify-public";
 
 pub fn is_client(id: &str) -> bool {
     id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())
@@ -69,13 +69,16 @@ pub struct Token {
     /// Missing when the old one stays good.
     pub refresh: Option<String>,
     pub seconds: u64,
+    /// Good for everything that is asked for now. Who has signed in to an earlier version has allowed less.
+    pub whole: bool,
 }
 pub fn token(json: &str) -> Option<Token> {
     let v: Value = serde_json::from_str(json).ok()?;
     let access = v["access_token"].as_str()?.to_string();
     // It becomes a line of a request.
     let plain = !access.is_empty() && access.chars().all(|c| c.is_ascii_graphic());
-    plain.then(|| Token { access, refresh: v["refresh_token"].as_str().map(Into::into), seconds: v["expires_in"].as_u64().unwrap_or(3600) })
+    let scope: Vec<&str> = v["scope"].as_str().unwrap_or(SCOPES).split(' ').collect();
+    plain.then(|| Token { whole: SCOPES.split(' ').all(|s| scope.contains(&s)), access, refresh: v["refresh_token"].as_str().map(Into::into), seconds: v["expires_in"].as_u64().unwrap_or(3600) })
 }
 /// The sign-in itself is no longer good, so asking again is no use.
 pub fn over(json: &str) -> bool {
@@ -119,6 +122,48 @@ pub fn playing(json: &str) -> Option<Playing> {
     let cover = cover.filter(|u| u.starts_with("https://i.scdn.co/")).map(Into::into);
     Some(Playing { uri: uri.into(), title: v["item"]["name"].as_str().unwrap_or("").into(), from, cover })
 }
+/// A song that is still to come.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Next {
+    pub title: String,
+    pub artist: String,
+}
+/// So many of them are of interest.
+const AHEAD: usize = 3;
+/// What comes after the song `now`. At the end of a list Spotify fills up with the same song again and again.
+pub fn queue(json: &str, now: &str) -> Vec<Next> {
+    let v: Value = serde_json::from_str(json).unwrap_or_default();
+    let artists = |i: &Value| i["artists"].as_array().into_iter().flatten().filter_map(|a| a["name"].as_str()).collect::<Vec<_>>().join(", ");
+    let all = v["queue"].as_array().into_iter().flatten().filter(|i| i["uri"].as_str() != Some(now));
+    let mut out: Vec<Next> = vec![];
+    for i in all {
+        let n = Next { title: i["name"].as_str().unwrap_or("").into(), artist: artists(i) };
+        if !n.title.is_empty() && !out.contains(&n) {
+            out.push(n);
+        }
+        if out.len() == AHEAD {
+            break;
+        }
+    }
+    out
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct List {
+    pub id: String,
+    pub name: String,
+}
+/// Who is signed in.
+pub fn user(json: &str) -> Option<String> {
+    serde_json::from_str::<Value>(json).ok()?["id"].as_str().map(Into::into)
+}
+/// The playlists of one page that `user` may add to, and whether there are more pages.
+pub fn lists(json: &str, user: &str) -> (Vec<List>, bool) {
+    let v: Value = serde_json::from_str(json).unwrap_or_default();
+    let mine = |l: &&Value| l["owner"]["id"].as_str() == Some(user) || l["collaborative"].as_bool() == Some(true);
+    let all = v["items"].as_array().into_iter().flatten().filter(mine);
+    let list = |l: &Value| Some(List { id: l["id"].as_str().filter(|i| is_id(i))?.into(), name: l["name"].as_str()?.trim().into() });
+    (all.filter_map(list).filter(|l| !l.name.is_empty()).collect(), v["next"].is_string())
+}
 pub fn playlist(json: &str) -> Option<String> {
     let v: Value = serde_json::from_str(json).ok()?;
     v["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(Into::into)
@@ -150,9 +195,27 @@ mod tests {
         assert_eq!(reply("GET /callback?code=a&state= HTTP/1.1", ""), Reply::Stranger);
     }
     #[test]
+    fn what_comes_next() {
+        let i = |n: u8| format!(r#"{{"uri":"spotify:track:{n}","name":"S{n}","artists":[{{"name":"A"}},{{"name":"B"}}]}}"#);
+        let q = |v: &[u8]| queue(&format!(r#"{{"queue":[{}]}}"#, v.iter().map(|n| i(*n)).collect::<Vec<_>>().join(",")), "spotify:track:1");
+        assert_eq!(q(&[2])[0], Next { title: "S2".into(), artist: "A, B".into() });
+        let names = |v: &[u8]| q(v).into_iter().map(|n| n.title).collect::<String>();
+        assert_eq!((names(&[2, 3, 4, 5]), names(&[2, 1, 1, 1]), names(&[1, 1]), names(&[2, 2, 2])), ("S2S3S4".into(), "S2".into(), String::new(), "S2".into()));
+        assert!(queue("no", "").is_empty());
+    }
+    #[test]
+    fn only_lists_one_can_add_to() {
+        let l = |id: &str, by: &str, open: bool| format!(r#"{{"id":"{id}","name":" {id} ","owner":{{"id":"{by}"}},"collaborative":{open}}}"#);
+        let (v, more) = lists(&format!(r#"{{"items":[{},{},{},{},null],"next":"https://x"}}"#, l("a", "me", false), l("b", "you", false), l("c", "you", true), l("d/..", "me", false)), "me");
+        assert_eq!((v.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), more), (vec!["a", "c"], true));
+        assert_eq!((lists("{}", "me"), user(r#"{"id":"me"}"#), user("")), ((vec![], false), Some("me".into()), None));
+    }
+    #[test]
     fn answers() {
         let t = token(r#"{"access_token":"a","expires_in":3600}"#).unwrap();
-        assert!(t.access == "a" && t.refresh.is_none() && t.seconds == 3600);
+        assert!(t.access == "a" && t.refresh.is_none() && t.seconds == 3600 && t.whole);
+        assert!(!token(r#"{"access_token":"a","scope":"user-library-read"}"#).unwrap().whole);
+        assert!(token(&format!(r#"{{"access_token":"a","scope":"{SCOPES}"}}"#)).unwrap().whole);
         assert!(token(r#"{"access_token":"a\r\nX: y"}"#).is_none() && token("no").is_none());
         assert!(over(r#"{"error":"invalid_grant"}"#) && !over(r#"{"error":"server_error"}"#) && !over("<html>"));
         let p = |c: &str| playing(&format!(r#"{{"item":{{"uri":"spotify:track:7a","name":"Song"}},"context":{c}}}"#)).map(|p| p.from);

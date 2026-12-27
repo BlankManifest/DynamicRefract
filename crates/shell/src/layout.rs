@@ -13,13 +13,31 @@ pub const MARGIN: f32 = 8.0;
 /// The strip kept free for the bar.
 pub const STRIP: f32 = bar::PILL_H + MARGIN * 2.0 - 4.0;
 
+/// The notch hangs from the edge, with this much of it above.
+pub const RISE: f32 = 2.0;
+
+/// Which edge something at this height of the screen belongs to.
+fn edge_at(st: &State, ctx: Ctx, y: f32) -> Edge {
+    if st.cfg.notch.on && y < ctx.h / 2.0 {
+        Edge::Top
+    } else {
+        st.cfg.edge()
+    }
+}
+
 /// Places in units of the interface, on a screen of `w`×`h` such units. Fills in `ctx.apps`.
 /// `grown`: an island that has turned into a panel of that size; the others make room for it.
 pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f32, f32))>) -> Vec<(Island, Rect)> {
     let order = &st.cfg.bar.order;
+    let own = |i: Island| grown.filter(|g| st.cfg.notched(g.0) == st.cfg.notched(i));
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
-    if let Some(at) = items.iter().position(|i| i.kind == Island::Pill) {
+    let mut top: Vec<Item<Island>> = vec![];
+    if st.cfg.notch.on {
+        items.retain(|i| i.kind != Island::Pill);
+        top.push(Item { kind: Island::Pill, w: bar::size(st, sh, *ctx, Island::Pill).0 });
+        top.extend((0..st.bubbles().len() as u8).map(|k| Item { kind: Island::Bubble(k), w: bar::PILL_H }));
+    } else if let Some(at) = items.iter().position(|i| i.kind == Island::Pill) {
         for k in (0..st.bubbles().len() as u8).rev() {
             items.insert(at + 1, Item { kind: Island::Bubble(k), w: bar::PILL_H });
         }
@@ -54,7 +72,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         room
     });
-    if let Some((i, s)) = grown {
+    if let Some((i, s)) = own(Island::Apps) {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = if matches!(i, Island::Bubble(_)) { mid + 1 } else { order.iter().position(|o| *o == i).unwrap_or(mid) };
         let hold = match at.cmp(&mid) {
@@ -66,9 +84,23 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     }
     // Like everything next to a panel, it leaves when there is no room for both.
     placed.extend(corner.filter(|c| placed.last().is_none_or(|p| p.x + p.w + GAP <= c.x)));
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
-    let line = if bottom { ctx.h - MARGIN - bar::PILL_H / 2.0 } else { MARGIN + bar::PILL_H / 2.0 };
+    if !top.is_empty() {
+        let mut row = row(&top, ctx.w, GAP);
+        // What goes on beside it does not push the notch out of the middle.
+        let off = ((ctx.w - row[0].w) / 2.0).round() - row[0].x;
+        row.iter_mut().for_each(|p| p.x += off);
+        if let Some((i, s)) = own(Island::Pill) {
+            row = grow(&row, i, s.0, if i == Island::Pill { 0.5 } else { 0.0 }, ctx.w, GAP, MARGIN);
+        }
+        placed.extend(row);
+    }
     let place = |p: Placed<Island>| {
+        let bottom = st.cfg.edge_of(p.kind) == Edge::Bottom;
+        let line = match bottom {
+            true => ctx.h - MARGIN - bar::PILL_H / 2.0,
+            false if st.cfg.notched(p.kind) => bar::PILL_H / 2.0 - RISE,
+            false => MARGIN + bar::PILL_H / 2.0,
+        };
         let rest = if matches!(p.kind, Island::Pill | Island::Bubble(_)) { bar::PILL_H } else { bar::H };
         let h = match grown {
             Some((i, s)) if i == p.kind => s.1,
@@ -96,7 +128,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
     let h = size.1.min((ctx.h - inset - MARGIN).max(1.0));
     let x = (from.cx() - w / 2.0).clamp(MARGIN, (ctx.w - w - MARGIN).max(MARGIN));
-    let y = if st.cfg.bar.edge == Edge::Bottom { ctx.h - inset - h } else { inset };
+    let y = if edge_at(st, ctx, from.cy()) == Edge::Bottom { ctx.h - inset - h } else { inset };
     rect(x, y, w, h)
 }
 
@@ -104,12 +136,12 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
     let bottom = ctx.h - MARGIN - bar::PILL_H;
-    let y = if st.cfg.bar.edge == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
+    let y = if edge_at(st, ctx, from.cy()) == Edge::Bottom { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(MARGIN + bar::PILL_H - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// A menu at a point: beside the pointer, or next to the bar, never off the screen.
 pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
-    let bottom = st.cfg.bar.edge == Edge::Bottom;
+    let bottom = edge_at(st, ctx, y) == Edge::Bottom;
     if if bottom { y > ctx.h - STRIP } else { y < STRIP } {
         return above(st, ctx, rect(x, if bottom { ctx.h - STRIP } else { STRIP }, 0.0, 0.0), s, 4.0);
     }
@@ -169,6 +201,27 @@ mod tests {
         assert!(width > 42.0 && width <= ctx.w * 0.2);
     }
 
+    #[test]
+    fn the_notch_hangs_in_the_middle_of_the_top() {
+        let sh = shared();
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0)] {
+            let (mut ctx, mut st) = screen(w, h);
+            st.cfg.notch.on = true;
+            st.timer = Some(crate::state::Timer { total: 60, ends: std::time::Instant::now(), paused: Some(std::time::Duration::from_secs(30)), focus: false });
+            for grown in [None, Some((Island::Pill, (456.0, 500.0))), Some((Island::Status, (384.0, 500.0)))] {
+                let v = islands(&st, &sh, &mut ctx, grown);
+                let of = |i| v.iter().find(|x| x.0 == i).unwrap().1;
+                let (pill, apps) = (of(Island::Pill), of(Island::Apps));
+                assert!((pill.cx() - w / 2.0).abs() <= 1.0 && pill.y == -RISE, "{pill:?}");
+                assert_eq!(apps.bottom(), h - MARGIN - 3.0, "the rest stays at the bottom");
+                if let Some((i, s)) = grown {
+                    assert_eq!((of(i).w, of(i).h), s);
+                }
+                // What opens from it is below it.
+                assert!(above(&st, ctx, of(Island::Pill), (100.0, 30.0), 9.0).y > 40.0);
+            }
+        }
+    }
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();

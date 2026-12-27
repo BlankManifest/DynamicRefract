@@ -1,10 +1,12 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
+use smooth_core::asks::{Answer, Ask, Way};
 use smooth_core::color::Color;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::progress::Work;
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -64,6 +66,10 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The threads of T3 Code and the sessions of Claude, if they could be read.
     Agents(Option<Vec<Agent>>),
+    /// An answer is on its way to the one who asked, or what went wrong.
+    Answered(String, Result<(), String>),
+    /// Downloads and builds under way.
+    Work(Vec<Work>),
     Spotify(os::spotify::Spotify),
     /// The picture of a song from Spotify, and its address.
     Art(String, Pixels),
@@ -408,7 +414,24 @@ pub fn agents(link: &Link, t3: bool, claude: bool) {
         if let Some(root) = os::claude::root().filter(|_| claude) {
             all.get_or_insert_default().extend(os::claude::read(&root));
         }
+        if let Some(all) = &mut all {
+            let asks = os::asks::read();
+            smooth_core::asks::attach(all, &asks);
+            smooth_core::asks::stale(all, &asks).into_iter().for_each(os::asks::over);
+        }
         link.send(Msg::Agents(all));
+    });
+}
+/// Give an agent its answer. Whether it has arrived is seen by what the agent does next.
+pub fn answer(link: &Link, ask: Ask, a: Answer) {
+    let link = link.clone();
+    thread("answer", move || {
+        let done = match (&a, ask.way) {
+            (Answer::Pick(label), Way::T3) => os::agents::root().ok_or_else(String::new).and_then(|r| os::agents::answer(&r, &ask, label)),
+            (_, Way::Hook) => os::asks::answer(&ask, &a),
+            _ => Err(String::new()),
+        };
+        link.send(Msg::Answered(ask.id, done));
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name.

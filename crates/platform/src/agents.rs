@@ -1,11 +1,16 @@
 //! The threads of T3 Code, from the database it keeps on this computer. Nothing is written there.
 use crate::sqlite::Db;
 use smooth_core::agents::{brief, file_name, last, tool, tool_name, Doing, Row, Step, Work};
+use smooth_core::asks::{self, Ask};
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::fs::File;
+use std::io::Write;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::SystemTime;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// The folder of T3 Code.
 pub fn root() -> Option<PathBuf> {
@@ -36,7 +41,9 @@ SELECT t.thread_id, t.title,
   (SELECT q.kind FROM orchestration_v2_projection_runtime_requests q
     WHERE q.thread_id = t.thread_id AND q.status = 'pending' ORDER BY q.created_at DESC LIMIT 1),
   (SELECT json_extract(p.payload_json, '$.pendingBackgroundTasks') FROM orchestration_v2_projection_provider_threads p
-    WHERE p.provider_thread_id = t.active_provider_thread_id)
+    WHERE p.provider_thread_id = t.active_provider_thread_id),
+  (SELECT json_extract(p.payload_json, '$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads p
+    WHERE p.provider_thread_id = t.active_provider_thread_id AND json_extract(p.payload_json, '$.nativeThreadRef.driver') = 'claudeAgent')
 FROM orchestration_v2_projection_threads t
 LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
   SELECT l.run_id FROM orchestration_v2_projection_runs l
@@ -63,6 +70,43 @@ WHERE r.status IN ('preparing', 'starting', 'running', 'waiting')
   AND i.type IN ('command_execution', 'file_change', 'file_search', 'web_search', 'dynamic_tool', 'subagent')
   AND i.ordinal > (SELECT max(m.ordinal) - 16 FROM orchestration_v2_projection_turn_items m WHERE m.run_id = r.run_id)
 ORDER BY i.run_id, i.ordinal";
+
+/// What the threads wait for, the last one at the end.
+const ASKS: &CStr = c"
+SELECT q.thread_id, q.runtime_request_id, q.kind, i.payload_json
+FROM orchestration_v2_projection_runtime_requests q
+JOIN orchestration_v2_projection_turn_items i ON i.thread_id = q.thread_id AND i.type IN ('user_input_request', 'approval_request')
+  AND json_extract(i.payload_json, '$.requestId') = q.runtime_request_id
+WHERE q.status = 'pending' AND q.created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || ?1 || ' days')
+ORDER BY q.created_at";
+
+fn asks(db: &Db, cli: bool) -> HashMap<String, Ask> {
+    let all = db.rows(ASKS, 2).unwrap_or_default();
+    let alone = |thread: &str| all.iter().filter(|v| v[0] == thread).count() == 1;
+    all.iter().filter_map(|v| Some((v[0].clone(), asks::t3(&v[1], &v[0], &v[2], &v[3], cli && alone(&v[0]))?))).collect()
+}
+fn command(root: &Path) -> PathBuf {
+    root.join(r"bin\t3.cmd")
+}
+/// Tell a thread which of the answers it is. T3 Code's own command line does it, which knows how to reach the app.
+pub fn answer(root: &Path, ask: &Ask, label: &str) -> Result<(), String> {
+    // Without a question it would become a new message. So it has to be there, and to be the same one.
+    let still = Db::open(&database(root)).is_some_and(|db| asks(&db, true).get(&ask.from).is_some_and(|a| a == ask));
+    let plain = !ask.from.is_empty() && ask.from.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'));
+    if !still || !plain || !ask.takes(&asks::Answer::Pick(label.into())) {
+        return Err(String::new());
+    }
+    let e = |e: std::io::Error| e.to_string();
+    let mut c = Command::new(command(root));
+    c.args(["thread", "send", &ask.from, "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).creation_flags(CREATE_NO_WINDOW.0);
+    let mut p = c.spawn().map_err(e)?;
+    if let Some(mut i) = p.stdin.take() {
+        i.write_all(label.as_bytes()).map_err(e)?;
+    }
+    let out = p.wait_with_output().map_err(e)?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    out.status.success().then_some(()).ok_or_else(|| said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(160).collect())
+}
 
 fn work(db: &Db) -> HashMap<String, Work> {
     let mut all = HashMap::new();
@@ -98,9 +142,10 @@ pub fn read(root: &Path) -> Option<Vec<Row>> {
     let db = Db::open(&database(root))?;
     let rows = db.rows(THREADS, 2)?;
     let mut work = work(&db);
+    let mut asks = asks(&db, command(root).is_file());
     let row = |v: Vec<String>| {
-        let [id, title, project, parent, run, status, queued, request, background] = <[String; 9]>::try_from(v).ok()?;
-        Some(Row { id, title, project, parent, status, queued: queued == "1", request, background, work: work.remove(&run).unwrap_or_default(), run })
+        let [id, title, project, parent, run, status, queued, request, background, session] = <[String; 10]>::try_from(v).ok()?;
+        Some(Row { ask: asks.remove(&id), session, id, title, project, parent, status, queued: queued == "1", request, background, work: work.remove(&run).unwrap_or_default(), run })
     };
     rows.into_iter().map(row).collect()
 }

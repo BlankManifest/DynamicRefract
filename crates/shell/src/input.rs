@@ -306,7 +306,7 @@ impl App {
     fn grows(&self, a: &Act) -> Option<What> {
         match a {
             Act::Live(id) => self.st.unfolds(id),
-            Act::Open(What::Shot | What::Buds) | Act::NoteOpen(_) => self.st.grown(),
+            Act::Open(What::Shot | What::Buds) | Act::NoteOpen(_) | Act::Agent(_) => self.st.grown(),
             _ => None,
         }
     }

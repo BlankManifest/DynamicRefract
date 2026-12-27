@@ -217,6 +217,7 @@ impl App {
                 match id {
                     LiveId::Agent(id) => self.act(Act::Agent(id), at),
                     LiveId::Code => self.act(Act::CopyCode, at),
+                    LiveId::Work(id) => self.open_work(&id, at),
                     LiveId::Media | LiveId::Timer | LiveId::Event => self.act(Act::Toggle(What::Home), at),
                 }
             }
@@ -226,6 +227,9 @@ impl App {
                 }
                 let _ = self.to.spotify.send(spotify::Cmd::Like(on));
                 self.dirty |= topic::MEDIA;
+            }
+            Act::AddTo(list) => {
+                let _ = self.to.spotify.send(spotify::Cmd::Add(list));
             }
             Act::Spotify(on) => {
                 self.commit_field();
@@ -246,6 +250,20 @@ impl App {
                 } else if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
+            }
+            Act::Answer(agent, ask, a) => {
+                let Some(k) = self.st.agent(&agent).and_then(|a| a.ask.clone()).filter(|k| k.id == ask && k.takes(&a)) else { return };
+                // One question can take the place of another just as somebody clicks.
+                let read = self.st.asked.get(&ask).is_some_and(|t| t.elapsed() > Duration::from_millis(600));
+                if !read || self.st.answers(&ask) {
+                    return;
+                }
+                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(agent.clone())) {
+                    self.next_toast();
+                }
+                self.st.answering = Some((ask, Instant::now()));
+                jobs::answer(&self.link, k, a);
+                self.dirty |= topic::PILL | topic::VIEW;
             }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
@@ -458,6 +476,15 @@ impl App {
                 self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
+            }
+            Act::ClaudeAsks(on) => {
+                match crate::install::claude_asks(on) {
+                    Ok(()) if on => self.say("Claude Code", tr("Connected. Sessions that are open already may have to be started again.")),
+                    Ok(()) => {}
+                    Err(e) => self.say(tr("That did not work"), &e),
+                }
+                self.st.claude_asks = crate::install::claude_asks_us();
+                self.dirty |= topic::VIEW;
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {

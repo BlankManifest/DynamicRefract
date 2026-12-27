@@ -65,6 +65,10 @@ pub fn title(h: isize) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
+/// The window in which Explorer copies, moves or deletes.
+pub fn copies_files(h: isize) -> bool {
+    class(hwnd(h)) == "OperationStatusWindow"
+}
 /// A transparent window that lets clicks through.
 fn click_through(ex: WINDOW_EX_STYLE) -> bool {
     ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED)

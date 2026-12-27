@@ -148,14 +148,81 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
     Some(Act::Launch(st.apps[idx].id.clone()))
 }
 
-pub const PLAYER_SIZE: (f32, f32) = (460.0, 184.0);
+const PLAYER_H: f32 = 184.0;
+const NEXT_ROW: f32 = 26.0;
+/// The songs after this one, if Spotify tells.
+fn coming(st: &State) -> &[smooth_core::spotify::Next] {
+    st.song().map_or(&[], |s| &s.next)
+}
+pub fn player_size(st: &State) -> (f32, f32) {
+    let n = coming(st).len();
+    (460.0, PLAYER_H + if n > 0 { 28.0 + NEXT_ROW * n as f32 } else { 0.0 })
+}
+const LIST_ROW: f32 = 40.0;
+pub fn lists_size(st: &State) -> (f32, f32) {
+    let n = st.spotify.lists.as_ref().map_or(3, |l| l.len().clamp(3, 8));
+    (380.0, 84.0 + LIST_ROW * n as f32)
+}
+/// Where the song can go.
+pub fn lists(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(12.0, 12.0);
+    let mut head = a.cut_top(48.0);
+    let back = head.cut_left(36.0);
+    ui.icon_button(back.center(32.0, 32.0), g::BACK, tr("Back"), Act::Open(What::Player));
+    head.cut_left(6.0);
+    ui.text(tr("Add to a playlist"), rect(head.x, head.y + 4.0, head.w, 20.0), 14.5, 600, c.text);
+    if let Some(t) = &st.track {
+        ui.text(&t.title, rect(head.x, head.y + 24.0, head.w, 18.0), 12.0, 400, c.dim);
+    }
+    a.cut_top(8.0);
+    match &st.spotify.lists {
+        Some(l) if !l.is_empty() => ui.out.body = Some((a, LIST_ROW * l.len() as f32)),
+        Some(_) => ui.empty(a, g::LIST, tr("No playlists of your own"), ""),
+        None => ui.center(tr("One moment…"), a, 13.0, 400, c.dim),
+    }
+}
+pub fn lists_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    let added = st.song().map_or(&[][..], |s| &s.added);
+    for l in st.spotify.lists.iter().flatten() {
+        let r = a.cut_top(LIST_ROW);
+        let state = added.iter().find(|x| x.0 == l.id).map(|x| x.1);
+        let (icon, col) = match state {
+            Some(true) => (g::CHECK, c.good),
+            Some(false) => (g::CLOSE, c.bad),
+            None => (g::LIST, c.dim),
+        };
+        ui.p.icon(icon, rect(r.x + 8.0, r.y, 24.0, r.h), 14.0, col);
+        ui.text(&l.name, rect(r.x + 42.0, r.y, r.w - 54.0, r.h), 13.5, 400, c.text);
+        // Once is enough.
+        if state != Some(true) {
+            ui.spot(r, &l.name, 12.0, Act::AddTo(l.id.clone())).detail = tr("Add to a playlist").into();
+        }
+    }
+}
 /// The pill while music plays, grown.
 pub fn player(ui: &mut Ui) {
     let a = ui.p.area();
     // Under the buttons: everything else leads to the rest of the panel.
     let s = ui.spot(a, tr("Home"), 28.0, Act::Open(What::Home));
     s.glow = None;
-    media(ui, a.inset(12.0, 12.0), true);
+    let mut a = a.inset(12.0, 12.0);
+    media(ui, a.cut_top(PLAYER_H - 24.0), true);
+    let c = ui.c;
+    let next = coming(ui.st);
+    if next.is_empty() {
+        return;
+    }
+    a.cut_top(6.0);
+    ui.text(tr("Up next"), a.cut_top(22.0).inset(12.0, 0.0), 12.0, 600, c.dim);
+    for n in next {
+        let r = a.cut_top(NEXT_ROW).inset(12.0, 0.0);
+        let w = ui.p.measure(&n.title, 13.0, 600).min(r.w * 0.62).ceil() + 2.0;
+        ui.text(&n.title, rect(r.x, r.y, w, r.h), 13.0, 600, c.text);
+        ui.text(&n.artist, rect(r.x + w + 8.0, r.y, r.w - w - 8.0, r.h), 12.0, 400, c.dim);
+    }
 }
 
 /// `full`: with everything the player tells and offers.
@@ -194,6 +261,13 @@ fn media(ui: &mut Ui, r: Rect, full: bool) {
                 ui.p.icon(if on { g::HEART_FULL } else { g::HEART }, b, 16.0, if on { c.good } else { c.dim });
                 let s = ui.spot(b, tr("Liked Songs"), 15.0, Act::Like(!on));
                 (s.role, s.tip) = (Role::Toggle(on), Some(if on { tr("Remove from Liked Songs") } else { tr("Add to Liked Songs") }.into()));
+                let b = top.cut_right(32.0);
+                let b = rect(b.x, b.y, 30.0, 30.0);
+                let (act, tip) = match st.spotify.narrow {
+                    true => (Act::Open(What::Settings(Page::Home)), tr("Sign in to Spotify again for this")),
+                    false => (Act::Open(What::Lists), tr("Add to a playlist")),
+                };
+                ui.icon_button(b, g::ADD, tr("Add to a playlist"), act).tip = Some(tip.into());
             }
             // It takes a moment to find out.
             (Access::On, _) => ui.p.icon(g::HEART, b, 16.0, c.faint),

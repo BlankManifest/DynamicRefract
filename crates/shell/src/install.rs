@@ -234,13 +234,27 @@ fn line_of(m: &serde_json::Map<String, serde_json::Value>) -> Option<&str> {
 }
 /// Connected, and to a copy of Smooth that is still there: whoever moves or deletes it can connect again.
 pub fn claude_ready() -> bool {
-    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l).is_none_or(|p| p.is_file())))
+    read_settings().is_ok_and(|m| line_of(&m).is_some_and(|l| l.contains(FLAG) && copy(l, FLAG).is_none_or(|p| p.is_file())))
 }
 /// Which copy of Smooth a status line runs. `None` if that is not plain to see: whoever has put a command of their own around it knows better.
-fn copy(line: &str) -> Option<&Path> {
-    let before = line.split_once(FLAG)?.0.trim();
+fn copy<'a>(line: &'a str, flag: &str) -> Option<&'a Path> {
+    let before = line.split_once(flag)?.0.trim();
     let p = before.strip_prefix('"').and_then(|p| p.strip_suffix('"')).unwrap_or(before);
     (Path::new(p).is_absolute() && !p.contains('"') && p.matches(':').count() == 1).then_some(Path::new(p))
+}
+/// Put the settings aside as they were, once.
+fn keep(p: &Path) -> Result<(), String> {
+    let copy = before_us(p);
+    if p.exists() && !copy.exists() {
+        std::fs::copy(p, &copy).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+/// How Claude Code starts this copy. It runs in whatever shell that uses: forward slashes work in all of them.
+fn line(flag: &str) -> String {
+    let path = util::short_path(&exe()).replace('\\', "/");
+    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
+    format!("{path} {flag}")
 }
 /// Called only when the user asks for it.
 pub fn claude_setup() -> Result<(), String> {
@@ -256,17 +270,11 @@ pub fn claude_setup() -> Result<(), String> {
             let _ = std::fs::remove_file(earlier_line());
         }
     }
-    let copy = before_us(&p);
-    if p.exists() && !copy.exists() {
-        std::fs::copy(&p, &copy).map_err(|e| e.to_string())?;
-    }
-    // Runs in whatever shell Claude Code uses: forward slashes work in all of them.
-    let path = util::short_path(&exe()).replace('\\', "/");
-    let path = if path.contains(' ') { format!("\"{path}\"") } else { path };
-    let mut line = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
-    line.insert("type".into(), "command".into());
-    line.insert("command".into(), format!("{path} {FLAG}").into());
-    m.insert("statusLine".into(), line.into());
+    keep(&p)?;
+    let mut it = m.get("statusLine").and_then(|l| l.as_object()).cloned().unwrap_or_default();
+    it.insert("type".into(), "command".into());
+    it.insert("command".into(), line(FLAG).into());
+    m.insert("statusLine".into(), it.into());
     write_settings(m)
 }
 /// Give the user their own status line back, and forget what Claude Code told.
@@ -283,6 +291,71 @@ pub fn claude_undo() -> Result<(), String> {
         }
     }
     write_settings(m)
+}
+
+// Before it uses a tool Claude Code asks its hooks, besides asking the user. Being one of them is the documented way to
+// answer for the user. This one says nothing unless a button was pressed.
+
+pub const ASKS: &str = "--claude-asks";
+const EVENT: &str = "PermissionRequest";
+
+fn is_ours(hook: &serde_json::Value) -> bool {
+    hook["command"].as_str().is_some_and(|c| c.contains(ASKS))
+}
+/// The same settings with this command as a hook, or without any of ours. Other hooks stay as they are.
+fn hooked(m: &mut serde_json::Map<String, serde_json::Value>, command: Option<&str>) -> bool {
+    use serde_json::{json, Value};
+    let hooks = m.entry("hooks").or_insert_with(|| json!({}));
+    let Some(events) = hooks.as_object_mut() else { return false };
+    let all = events.entry(EVENT).or_insert_with(|| json!([]));
+    let Some(groups) = all.as_array_mut() else { return false };
+    for g in groups.iter_mut() {
+        if let Some(h) = g.get_mut("hooks").and_then(|h| h.as_array_mut()).filter(|h| h.iter().any(is_ours)) {
+            h.retain(|h| !is_ours(h));
+            if h.is_empty() {
+                *g = Value::Null;
+            }
+        }
+    }
+    groups.retain(|g| !g.is_null());
+    if let Some(c) = command {
+        groups.push(json!({ "matcher": "*", "hooks": [{ "type": "command", "command": c, "timeout": smooth_platform::asks::PATIENCE }] }));
+    }
+    if groups.is_empty() {
+        events.shift_remove(EVENT);
+    }
+    if events.is_empty() {
+        m.shift_remove("hooks");
+    }
+    true
+}
+/// Connected, and to a copy that is still there.
+pub fn claude_asks_us() -> bool {
+    let Ok(m) = read_settings() else { return false };
+    let groups = m.get("hooks").and_then(|h| h[EVENT].as_array()).into_iter().flatten();
+    let hooks = groups.flat_map(|g| g["hooks"].as_array().into_iter().flatten());
+    hooks.filter(|h| is_ours(h)).filter_map(|h| h["command"].as_str()).any(|c| copy(c, ASKS).is_none_or(|p| p.is_file()))
+}
+/// Called only when the user asks for it.
+pub fn claude_asks(on: bool) -> Result<(), String> {
+    let mut m = read_settings()?;
+    let p = claude_settings();
+    if !p.parent().is_some_and(|d| d.is_dir()) {
+        return Err(tr("Claude Code was not found on this computer").into());
+    }
+    keep(&p)?;
+    if !hooked(&mut m, on.then(|| line(ASKS)).as_deref()) {
+        return Err(format!("{}: {}", tr("This file cannot be read"), p.display()));
+    }
+    write_settings(m)
+}
+/// The hook itself.
+pub fn claude_ask() {
+    let mut json = String::new();
+    let _ = std::io::stdin().read_to_string(&mut json);
+    if let Some(out) = smooth_platform::asks::ask(&json, crate::guard::here) {
+        println!("{out}");
+    }
 }
 
 /// Windows would look in its own folder first and find the `bash` of its Linux subsystem there.
@@ -330,7 +403,7 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy, copy_all};
+    use super::{copy, copy_all, hooked, ASKS, FLAG};
     use std::path::Path;
 
     #[test]
@@ -348,9 +421,26 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn a_hook_comes_and_goes_and_leaves_the_others_alone() {
+        let read = |t: &str| serde_json::from_str::<serde_json::Map<_, _>>(t).unwrap();
+        let line = format!("C:/a.exe {ASKS}");
+        for own in [
+            r#"{}"#,
+            r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"x"}]}]}}"#,
+            r#"{"hooks":{"PermissionRequest":[{"matcher":"Bash","hooks":[{"type":"command","command":"y"}]}]}}"#,
+        ] {
+            let (was, mut m) = (read(own), read(own));
+            assert!(hooked(&mut m, Some(&line)) && hooked(&mut m, Some(&line)));
+            assert_eq!(serde_json::to_string(&m).unwrap().matches(ASKS).count(), 1, "once, however often it is asked for");
+            assert!(hooked(&mut m, None));
+            assert_eq!(m, was);
+        }
+        assert!(!hooked(&mut read(r#"{"hooks":[]}"#), Some(&line)), "not what it should be");
+    }
+    #[test]
     fn knows_which_copy_a_status_line_runs() {
-        assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline"), Some(Path::new("C:/Apps/smooth.exe")));
-        assert_eq!(copy("\"C:/My Apps/smooth.exe\" --claude-statusline"), Some(Path::new("C:/My Apps/smooth.exe")));
+        assert_eq!(copy("C:/Apps/smooth.exe --claude-statusline", FLAG), Some(Path::new("C:/Apps/smooth.exe")));
+        assert_eq!(copy("\"C:/My Apps/smooth.exe\" --claude-statusline", FLAG), Some(Path::new("C:/My Apps/smooth.exe")));
         for own in [
             "bash -c 'C:/Apps/smooth.exe --claude-statusline | head -1'",
             "& \"C:/Apps/smooth.exe\" --claude-statusline",
@@ -358,7 +448,7 @@ mod tests {
             "~/smooth.exe --claude-statusline",
             "ccusage statusline",
         ] {
-            assert_eq!(copy(own), None, "{own}");
+            assert_eq!(copy(own, FLAG), None, "{own}");
         }
     }
 }

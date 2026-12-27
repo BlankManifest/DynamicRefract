@@ -54,6 +54,8 @@ pub fn read(root: &Path) -> Vec<Agent> {
             id: s.id,
             title: s.title,
             phase: s.phase,
+            session: String::new(),
+            ask: None,
         })
         .collect()
 }

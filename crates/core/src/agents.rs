@@ -1,4 +1,5 @@
 //! What the agents of T3 Code and Claude are doing, worked out from their own records.
+use crate::asks::Ask;
 use crate::config::Agents;
 use crate::date::Date;
 use serde_json::Value;
@@ -18,6 +19,9 @@ pub struct Row {
     pub queued: bool,
     /// What kind of answer it asks for.
     pub request: String,
+    pub ask: Option<Ask>,
+    /// The session of Claude Code behind it, if it is one.
+    pub session: String,
     /// Work that goes on after the run, as JSON.
     pub background: String,
     pub work: Work,
@@ -101,6 +105,9 @@ pub struct Agent {
     pub run: String,
     pub phase: Phase,
     pub work: Work,
+    pub session: String,
+    /// What it waits for, as far as that is known.
+    pub ask: Option<Ask>,
 }
 impl Agent {
     /// Is there more to say than that it is at work?
@@ -201,7 +208,17 @@ pub fn agents(rows: &[Row]) -> Vec<Agent> {
     let mut out: Vec<Agent> = rows
         .iter()
         .filter(|r| r.parent.is_empty())
-        .map(|r| Agent { maker: Maker::T3, work: r.work.clone(), id: r.id.clone(), title: r.title.trim().into(), project: r.project.clone(), run: r.run.clone(), phase: phase(r) })
+        .map(|r| Agent {
+            maker: Maker::T3,
+            work: r.work.clone(),
+            id: r.id.clone(),
+            title: r.title.trim().into(),
+            project: r.project.clone(),
+            run: r.run.clone(),
+            phase: phase(r),
+            session: r.session.clone(),
+            ask: r.ask.clone().filter(|_| phase(r).waits()),
+        })
         .collect();
     for r in rows.iter().filter(|r| !r.parent.is_empty()) {
         let asks = phase(r);
@@ -217,7 +234,7 @@ pub fn agents(rows: &[Row]) -> Vec<Agent> {
             }
         }
         if let Some(a) = out.iter_mut().find(|a| a.id == top.id && a.phase == Phase::Working) {
-            a.phase = asks;
+            (a.phase, a.ask) = (asks, r.ask.clone());
         }
     }
     out

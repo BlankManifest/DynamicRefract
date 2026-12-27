@@ -73,6 +73,7 @@ pub fn run(args: &[String]) -> Result<()> {
             st.agents.get_or_insert_with(|| vec![agent("Dark theme for the settings", Phase::Working)]);
             st.cfg.bar.order = vec![Island::Apps, Island::Pill, Island::Status, Island::Headphones, Island::Memory];
         }
+        st.cfg.notch.on = has("notch");
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -199,15 +200,54 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Agent("Dark theme for the settings".into())
         }
         "agent-asks" => {
-            st.agents = Some(vec![agent("Release notes", Phase::Question)]);
+            st.agents = Some(vec![asking(false)]);
             What::Agent("Release notes".into())
         }
-        "liked" => {
+        "agent-wants" => {
+            st.agents = Some(vec![asking(true)]);
+            What::Agent("Release notes".into())
+        }
+        "agent-elsewhere" => {
+            let mut a = asking(true);
+            a.ask.as_mut()?.way = Default::default();
+            st.agents = Some(vec![a]);
+            What::Agent("Release notes".into())
+        }
+        "work" => {
+            use smooth_core::progress::{Kind, Work};
+            let job = |id: &str, kind, title: &str, done| Work {
+                id: id.into(),
+                kind,
+                title: title.into(),
+                done,
+                size: 96 << 20,
+                speed: 4 << 20,
+                seconds: 74,
+                over: None,
+                path: String::new(),
+                window: 0,
+                pid: 0,
+            };
+            (st.track, st.code) = (None, None);
+            st.work = vec![job("a", Kind::Download, "photos-from-the-trip.zip", Some(0.62)), job("b", Kind::Build, "cargo build", None), job("c", Kind::Copy, "", Some(0.3))];
+            return Some(vec![]);
+        }
+        "liked" | "lists" => {
             if let Some(t) = &mut st.track {
                 (t.app, t.sources) = ("Spotify.exe".into(), 1);
             }
-            st.spotify = os::spotify::Spotify { access: os::spotify::Access::On, song: Some(os::spotify::Song::sample("Northern Lights", "Evening drive")) };
-            What::Player
+            let mut song = os::spotify::Song::sample("Northern Lights", "Evening drive");
+            let next = |title: &str, artist: &str| smooth_core::spotify::Next { title: title.into(), artist: artist.into() };
+            song.next = vec![next("Harbour Lights", "The Quiet Hours"), next("Slow Trains", "Mira Lind"), next("Paper Boats", "Ode & Co")];
+            song.added = vec![("1".into(), true)];
+            let list = |id: &str, name: &str| smooth_core::spotify::List { id: id.into(), name: name.into() };
+            let lists = vec![list("0", "Evening drive"), list("1", "Focus"), list("2", "Running"), list("3", "Kitchen")];
+            st.spotify = os::spotify::Spotify { access: os::spotify::Access::On, song: Some(song), narrow: false, lists: Some(lists) };
+            if name == "liked" {
+                What::Player
+            } else {
+                What::Lists
+            }
         }
         "live-bar" => {
             st.buds = Some(airpods());
@@ -467,6 +507,17 @@ fn new_version(newer: bool) -> Update {
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
+fn asking(permission: bool) -> Agent {
+    use smooth_core::asks::*;
+    let choice = |label: &str, sub: &str| Choice { label: label.into(), sub: sub.into() };
+    let ask = if permission {
+        Ask { id: "1".into(), from: "1".into(), way: Way::Hook, wish: Some(Wish::Run), text: "npm run release -- --tag next && git push origin release/2.4 --follow-tags".into(), choices: vec![] }
+    } else {
+        let choices = vec![choice("By feature", "One heading for each part of the app"), choice("By date", "Newest first"), choice("Only what users notice", "Short, without the inner workings")];
+        Ask { id: "1".into(), from: "1".into(), way: Way::T3, wish: None, text: "How should the release notes be ordered? Both have been used in the past.".into(), choices }
+    };
+    Agent { ask: Some(ask), ..agent("Release notes", if permission { Phase::Approval } else { Phase::Question }) }
+}
 fn agent(title: &str, phase: Phase) -> Agent {
     use smooth_core::agents::{Doing, Step, Work};
     let now = os::util::now();
@@ -558,9 +609,11 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, desk: Option<f32>
             None => {
                 let all = layout::islands(st, sh, &mut ctx, panel.map(|p| (p.0, p.1)));
                 for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
+                    let hangs = st.cfg.notched(i);
+                    let r = if hangs { r } else { r.offset(0.0, h - ctx.h) };
                     let what = panel.filter(|p| p.0 == i).map_or(What::Island(i), |p| p.2.clone());
-                    glass(p, st, r, views::radius(&what, r.h));
+                    let up = if hangs { 40.0 } else { 0.0 };
+                    glass(p, st, rect(r.x, r.y - up, r.w, r.h + up), views::radius(&what, r.h));
                     view(p, st, ctx, &what, r, scroll);
                 }
             }

@@ -30,6 +30,15 @@ impl Db {
         let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY, null()) } == 0;
         ok.then_some(db)
     }
+    /// The file as it is on the disk right now, whoever has it locked. What has not been written yet is missing.
+    pub fn snapshot(path: &Path) -> Option<Db> {
+        const URI: c_int = 0x40;
+        let plain = path.to_string_lossy().replace('\\', "/").replace('%', "%25").replace('?', "%3f").replace('#', "%23");
+        let path = CString::new(format!("file:///{plain}?immutable=1")).ok()?;
+        let mut db = Db(null_mut());
+        let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY | URI, null()) } == 0;
+        ok.then_some(db)
+    }
     /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the
     /// question makes no sense there, for example after an update of that program.
     pub fn rows(&self, sql: &CStr, arg: i64) -> Option<Vec<Vec<String>>> {
