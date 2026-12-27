@@ -306,7 +306,7 @@ impl App {
             audio: audio::start(link.post(Msg::Sound)),
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
-            buds: buds::start(link.post(Msg::Buds)),
+            buds: buds::start(link.post(Msg::Buds), link.post(Msg::Headsets)),
             spotify: spotify::start(st.cfg.feeds.spotify.clone(), link.post(Msg::Spotify)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
             badges: st.cfg.bar.badges.then(|| badges::start(link.post(Msg::Numbers))),
@@ -803,7 +803,11 @@ impl App {
             }
             Tick::Line => self.dirty |= topic::MEDIA,
             Tick::Called => {
-                self.st.calling = None;
+                let called = self.st.calling.take();
+                if let Some(h) = self.st.headsets.iter().find(|h| Some(h.container) == called) {
+                    let title = tr("{} did not answer").replace("{}", &h.name);
+                    self.say(&title, tr("Take them out of the case, close to this computer"));
+                }
                 self.dirty |= topic::NET;
             }
             Tick::TrayClick => {
@@ -1086,6 +1090,10 @@ impl App {
                 }
             }
             Msg::Buds(b) => self.headphones(b),
+            Msg::Headsets(v) => {
+                st.headsets = v;
+                self.dirty |= topic::NET;
+            }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
@@ -1099,7 +1107,14 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
-                st.in_use = v;
+                let was = std::mem::replace(&mut st.in_use, v);
+                match (was.microphone.is_empty(), st.in_use.microphone.is_empty()) {
+                    // Is it muted already?
+                    (true, false) => drop(self.to.audio.send(audio::Cmd::Refresh)),
+                    // Nobody should wonder in the next call why nobody hears them.
+                    (false, true) => drop(self.to.audio.send(audio::Cmd::MicBack)),
+                    _ => {}
+                }
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
@@ -1805,7 +1820,7 @@ impl App {
         let (st, now) = (&self.st, Instant::now());
         let code = st.code_fresh();
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.pill() == Pill::Buds || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.pill() == Pill::Buds || st.toast.as_ref().is_some_and(|t| t.until > now) || code || st.calls())
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2673,6 +2688,7 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
+        audio::mic_back();
         keys::stop();
         tray::stop();
         self.screens.clear();

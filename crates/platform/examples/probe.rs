@@ -34,10 +34,13 @@ fn main() {
             }
             "buds" => {
                 let (tx, rx) = std::sync::mpsc::channel();
-                let _own = buds::start(std::sync::Arc::new(move |b: Option<buds::Headset>| {
-                    println!("{:?}", b.as_ref().map(|b| (&b.name, b.model, b.percent(), &b.buds)));
-                    let _ = tx.send(b);
-                }));
+                let _own = buds::start(
+                    std::sync::Arc::new(move |b: Option<buds::Headset>| {
+                        println!("{:?}", b.as_ref().map(|b| (&b.name, b.model, b.percent(), &b.buds)));
+                        let _ = tx.send(b);
+                    }),
+                    std::sync::Arc::new(|k| println!("not connected: {k:?}")),
+                );
                 wait(6000);
                 // Nothing happens to what is connected already, but the driver has to answer.
                 if let Some(b) = rx.try_iter().last().flatten() {

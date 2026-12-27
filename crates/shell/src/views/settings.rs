@@ -282,6 +282,9 @@ fn rows(l: &mut List, p: Page) {
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             l.toggle(tr("Headphones"), tr("Only while they are connected"), cfg.headphones.on_bar, |c| c.headphones.on_bar ^= true);
+            if cfg.headphones.on_bar {
+                l.toggle(tr("Connect headphones with a click"), tr("The island stays when they are not connected"), cfg.headphones.away, |c| c.headphones.away ^= true);
+            }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
@@ -312,6 +315,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Downloads"), tr("Asks your browsers only how large a file is going to be"), cfg.live.downloads, |c| c.live.downloads ^= true);
             l.toggle(tr("File transfers"), tr("What the Explorer copies and moves"), cfg.live.copies, |c| c.live.copies ^= true);
             l.toggle(tr("Builds and tests"), tr("While a terminal or an editor is open"), cfg.live.builds, |c| c.live.builds ^= true);
+            l.toggle(tr("Microphone"), tr("Who is listening. A click mutes it, and it is on again after the call"), cfg.live.microphone, |c| c.live.microphone ^= true);
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
@@ -324,9 +328,8 @@ fn rows(l: &mut List, p: Page) {
             if cfg.home.grow {
                 l.pick(tr("Wait before it opens"), "", picks!(cfg.home.grow_after, home.grow_after; "0.3 s" => 300, "0.5 s" => 500, "0.7 s" => 700, "1 s" => 1000));
             }
-            l.toggle(tr("Scroll to change the song"), tr("Over the music, with Shift for the volume. A click on the moving lines or with the middle button pauses."), cfg.home.wheel_skips, |c| {
-                c.home.wheel_skips ^= true
-            });
+            l.toggle(tr("Scroll to change the song"), tr("Over the music, with Shift for the volume"), cfg.home.wheel_skips, |c| c.home.wheel_skips ^= true);
+            l.note(tr("A click on the moving lines or with the middle button pauses."));
             l.toggle(tr("Lyrics"), tr("Sends title and artist to lrclib.net. Not for what plays in a browser."), cfg.home.lyrics, |c| c.home.lyrics ^= true);
             l.section("Spotify");
             use smooth_platform::spotify::Access;
@@ -534,7 +537,8 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle(tr("Leave out what looks like a password"), tr("Copied by hand, say. It can still be pasted as usual"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
             }
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub, lyrics from lrclib.net. Web searches open in your browser."));
+            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Lyrics come from lrclib.net once you switch them on. It is told the title, the artist and the length of a song."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

@@ -167,6 +167,21 @@ pub enum Claude {
     Code,
 }
 
+/// What is next in the calendar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Soon<'a> {
+    pub start: i64,
+    pub title: &'a str,
+    /// The address of the video call it is.
+    pub link: Option<&'a str>,
+}
+impl<'a> Soon<'a> {
+    /// Where to go, from ten minutes before.
+    pub fn door(&self, now: i64) -> Option<&'a str> {
+        self.link.filter(|_| self.start - now <= 600)
+    }
+}
+
 /// A line is there a little before it is sung, so there is time to read it.
 pub const SOONER: f64 = 0.25;
 
@@ -262,6 +277,8 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    /// Go to the video call that is about to begin.
+    Join(String),
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -394,6 +411,8 @@ pub enum LiveId {
     Event,
     /// A login code that has had its time in the pill.
     Code,
+    /// Somebody listens to the microphone.
+    Mic,
 }
 
 /// What the pill is showing while closed; the first that applies.
@@ -448,6 +467,8 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    /// The call somebody has gone to: when it began, and its address.
+    pub joined: Option<(i64, String)>,
     /// The words of a song: its title and who sings it, and they themselves.
     pub lyrics: Option<((String, String), smooth_core::lyrics::Lyrics)>,
     pub players: Vec<os::media::Player>,
@@ -458,6 +479,8 @@ pub struct State {
     pub net: os::net::Net,
     /// Bluetooth headphones that are connected.
     pub buds: Option<os::buds::Headset>,
+    /// Those that could be connected.
+    pub headsets: Vec<os::buds::Known>,
     /// So long the pill tells of them, and whether because they are nearly empty.
     pub buds_until: Option<Instant>,
     pub buds_low: bool,
@@ -574,6 +597,7 @@ impl State {
             wanted: Default::default(),
             track: None,
             lyrics: None,
+            joined: None,
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -581,6 +605,7 @@ impl State {
             mixer: false,
             net: Default::default(),
             buds: None,
+            headsets: vec![],
             buds_until: None,
             buds_low: false,
             buds_left: None,
@@ -733,7 +758,7 @@ impl State {
                 (Some(a), Some(b)) => Pill::Pair(a, b),
                 (Some(LiveId::Timer), _) => Pill::Timer,
                 (Some(LiveId::Media), _) => Pill::Media,
-                (Some(LiveId::Event), _) => self.next_event().map_or(Pill::Idle, |(start, title)| Pill::Next(start, title.into())),
+                (Some(LiveId::Event), _) => self.next_event().map_or(Pill::Idle, |e| Pill::Next(e.start, e.title.into())),
                 (Some(LiveId::Agent(id)), _) => Pill::Agent(id),
                 (Some(LiveId::Work(id)), _) => Pill::Work(id),
                 _ => Pill::Idle,
@@ -769,8 +794,10 @@ impl State {
             v.push(live(LiveId::Timer, 2, true));
         }
         v.extend(self.work.iter().map(|w| live(LiveId::Work(w.id.clone()), 3, true)));
-        if self.next_event().is_some() {
-            v.push(live(LiveId::Event, 4, true));
+        if let Some(e) = self.next_event() {
+            // Nobody wants to miss the beginning of a call.
+            let waits = e.link.is_some() && (e.start - self.now).abs() <= 300;
+            v.push(Live { waits, ..live(LiveId::Event, 4, true) });
         }
         if code && self.offers_code() && !self.code_fresh() {
             v.push(live(LiveId::Code, 0, false));
@@ -779,10 +806,24 @@ impl State {
     }
     /// Who is in the pill, and who beside it.
     pub fn arranged(&self) -> (Vec<LiveId>, Vec<LiveId>) {
-        arrange(self.lives(!self.lives(false).is_empty()), self.lead.as_ref())
+        let (main, mut rest) = arrange(self.lives(!self.lives(false).is_empty()), self.lead.as_ref());
+        if self.heard() {
+            // Whatever else goes on, one has to know this.
+            rest.truncate(smooth_core::live::MOST - 1 - main.len());
+            rest.insert(0, LiveId::Mic);
+        }
+        (main, rest)
     }
     pub fn bubbles(&self) -> Vec<LiveId> {
         self.arranged().1
+    }
+    /// Does somebody listen, and is that shown beside the pill?
+    pub fn heard(&self) -> bool {
+        self.cfg.live.microphone && !self.in_use.microphone.is_empty()
+    }
+    /// A call that begins right now, and nobody has gone there yet.
+    pub fn calls(&self) -> bool {
+        self.next_event().is_some_and(|e| e.link.is_some() && (-60..=120).contains(&(self.now - e.start)))
     }
     /// The island an activity is in.
     pub fn place_of(&self, id: &LiveId) -> Island {
@@ -860,11 +901,12 @@ impl State {
             || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.maker == Maker::T3 && a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.
-    pub fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
+    pub fn next_event(&self) -> Option<Soon<'_>> {
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| Soon { start: e.start, title: &e.title, link: e.link.as_deref() });
         // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| Soon { start: e.start, title: &e.title, link: smooth_core::ics::meeting(&e.title) });
+        let joined = |e: &Soon| self.joined.as_ref().is_some_and(|j| (j.0, Some(j.1.as_str())) == (e.start, e.link));
+        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.start) && !joined(e)).min_by_key(|e| e.start)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -938,12 +980,35 @@ mod tests {
     fn a_holiday_lasts_all_day() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: None }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn a_call_waits_at_the_front_until_somebody_joins() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        let link = "https://meet.google.com/abc";
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(600), end: d.at(630), all_day: false, link: Some(link.into()) }];
+        st.timer = Some(Timer { total: 60, ends: Instant::now() + Duration::from_secs(60), paused: None, focus: false });
+        let at = |st: &mut State, m| {
+            st.now = d.at(m);
+            (st.pill(), st.next_event().and_then(|e| e.door(st.now)).is_some(), st.calls())
+        };
+        assert_eq!(at(&mut st, 580), (Pill::Pair(LiveId::Timer, LiveId::Event), false, false));
+        assert_eq!(at(&mut st, 592), (Pill::Pair(LiveId::Timer, LiveId::Event), true, false));
+        assert_eq!(at(&mut st, 596), (Pill::Pair(LiveId::Event, LiveId::Timer), true, false));
+        assert_eq!(at(&mut st, 600), (Pill::Pair(LiveId::Event, LiveId::Timer), true, true));
+        st.joined = Some((d.at(600), link.into()));
+        assert_eq!(at(&mut st, 600), (Pill::Timer, false, false));
+        // The microphone is always to be seen, and never pushes anything out of the pill.
+        st.in_use.microphone = vec!["a".into()];
+        assert_eq!((st.pill(), st.bubbles()), (Pill::Timer, vec![LiveId::Mic]));
+        st.cfg.live.microphone = false;
+        assert!(st.bubbles().is_empty());
     }
     #[test]
     fn activities_share_the_middle() {
@@ -987,7 +1052,7 @@ mod tests {
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
         assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);

@@ -4,6 +4,7 @@ use crate::util::{process_path, take};
 use crate::Post;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
@@ -34,6 +35,8 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
+    /// No microphone hears anything.
+    pub deaf: bool,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -42,6 +45,10 @@ pub enum Cmd {
     /// Change by hundredths.
     Step(i32),
     ToggleMute,
+    /// Mute all microphones, or let them hear again.
+    Deafen(bool),
+    /// Nobody listens any more: those we have muted are as they were.
+    MicBack,
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
@@ -140,6 +147,46 @@ fn devices(e: &IMMDeviceEnumerator) -> Result<Vec<Device>> {
             out.push(Device { id: take(d.GetId()?), name: p.GetValue(&key)?.to_string(), headphones: matches!(form as i32, 3 | 5) });
         }
         Ok(out)
+    }
+}
+
+/// Microphones that were muted here, to be given back.
+static MUTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+fn microphones(e: &IMMDeviceEnumerator) -> Vec<(String, IAudioEndpointVolume)> {
+    unsafe {
+        let Ok(all) = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else { return vec![] };
+        let one = |i| {
+            let d = all.Item(i).ok()?;
+            Some((take(d.GetId().ok()?), d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()?))
+        };
+        (0..all.GetCount().unwrap_or(0)).filter_map(one).collect()
+    }
+}
+fn silent(v: &IAudioEndpointVolume) -> bool {
+    unsafe { v.GetMute().is_ok_and(|m| m.as_bool()) }
+}
+fn deafen(e: &IMMDeviceEnumerator, on: bool) {
+    let mut ours = MUTED.lock().unwrap();
+    for (id, v) in microphones(e) {
+        if silent(&v) != on && unsafe { v.SetMute(on, std::ptr::null()) }.is_ok() && on {
+            ours.push(id);
+        }
+    }
+    if !on {
+        ours.clear();
+    }
+}
+/// What was muted here hears again. A microphone somebody else has muted stays that way.
+pub fn mic_back() {
+    let ours = std::mem::take(&mut *MUTED.lock().unwrap());
+    if ours.is_empty() {
+        return;
+    }
+    if let Ok(e) = enumerator() {
+        for (_, v) in microphones(&e).iter().filter(|m| ours.contains(&m.0)) {
+            let _ = unsafe { v.SetMute(false, std::ptr::null()) };
+        }
     }
 }
 
@@ -293,9 +340,16 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::Deafen(on) => deafen(&e, *on),
+                Cmd::MicBack => mic_back(),
                 _ => {}
             }
-            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), deaf: last.deaf, ..Default::default() };
+            // The volume alone says nothing about the microphones.
+            if matches!(next, Cmd::Refresh | Cmd::Deafen(_) | Cmd::MicBack) {
+                let mics = microphones(&e);
+                now.deaf = !mics.is_empty() && mics.iter().all(|m| silent(&m.1));
+            }
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());

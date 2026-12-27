@@ -182,10 +182,12 @@ pub struct Live {
     pub copies: bool,
     /// Builds and tests, while a terminal or an editor is open.
     pub builds: bool,
+    /// Somebody is listening to the microphone; a click mutes it.
+    pub microphone: bool,
 }
 impl Default for Live {
     fn default() -> Live {
-        Live { agents: true, claude: true, downloads: true, copies: true, builds: true }
+        Live { agents: true, claude: true, downloads: true, copies: true, builds: true, microphone: true }
     }
 }
 
@@ -201,10 +203,12 @@ pub struct Headphones {
     pub pause: bool,
     /// An island of their own, for as long as they are connected.
     pub on_bar: bool,
+    /// It stays when they are not connected, to connect them with a click.
+    pub away: bool,
 }
 impl Default for Headphones {
     fn default() -> Headphones {
-        Headphones { show: true, low: true, pause: true, on_bar: true }
+        Headphones { show: true, low: true, pause: true, on_bar: true, away: true }
     }
 }
 

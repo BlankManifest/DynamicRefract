@@ -36,16 +36,17 @@ impl Mark {
         }
     }
     /// A picture of the very model, or a drawing for others.
-    pub fn draw(self, ui: &Ui, h: &Headset, r: Rect, col: Color) {
+    pub fn draw(self, ui: &Ui, model: Option<u16>, r: Rect, col: Color, there: f32) {
         let p = &ui.p;
         let side = match self {
             Mark::Left => "l",
             Mark::Right => "r",
             Mark::Case => "c",
         };
-        let picture = h.model.and_then(look).and_then(|m| ui.st.icon(&format!("{}{m}-{side}", crate::icons::PODS)));
+        let col = col.alpha(there);
+        let picture = model.and_then(look).and_then(|m| ui.st.icon(&format!("{}{m}-{side}", crate::icons::PODS)));
         if let Some(b) = picture {
-            return p.image_fit(&b, r.center(r.w, if self == Mark::Case { 17.0 } else { 20.0 }), 1.0);
+            return p.image_fit(&b, r.center(r.w, if self == Mark::Case { 17.0 } else { 20.0 }), there);
         }
         if self == Mark::Case {
             let q = r.center(16.0, 12.5);

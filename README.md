@@ -39,10 +39,17 @@ full-screen films too but never over games, and the bar comes when you touch the
 | ![An agent asks whether it may run a command, with buttons to allow or deny it](docs/images/answer.jpg) | ![A question from an agent with three answers to choose from](docs/images/question.jpg) |
 | **Answer an agent where it asks.** Read the whole command, then allow or deny it, without looking for its window. | **Or pick an answer.** What cannot be answered from here opens the right place with one click. |
 | ![AirPods with the levels of both sides and the case](docs/images/headphones.jpg) | ![A message, readable in full, with buttons to open or dismiss it](docs/images/message.jpg) |
-| **Headphones.** They show up when they connect, with the charge of each side and the case for AirPods, which also stays on the bar as a small widget. They warn at 20 % and again at 10 %, and tell about how long they will last. | **Messages in full.** Read a notification to the end where it appeared, then open it, dismiss it, or mute the app it came from. |
+| **Headphones.** They show up when they connect, with the charge of each side and the case for AirPods, which also stays on the bar as a small widget. When they are not connected, a click on it connects them. They warn at 20 % and again at 10 %, and tell about how long they will last. | **Messages in full.** Read a notification to the end where it appeared, then open it, dismiss it, or mute the app it came from. |
 
 **What takes a while** is in the island too: downloads with the time that is left, files the Explorer copies, and builds and tests
 started from a terminal or an editor, with a word when they are done or have failed.
+
+**Music without opening anything.** Scroll over the song to skip it, click the moving lines to pause. If you switch on *Lyrics*, the line being
+sung is in the island.
+
+**Calls.** Events from your calendar that have a link to Zoom, Meet, Teams and others get a *Join* button ten minutes before, and move to the front
+for the last five. While a program listens to your microphone, a small light beside the island says so. One click mutes it for all programs, and
+after the call it is on again by itself.
 
 ## The rest of the bar
 
@@ -50,6 +57,7 @@ These come from Smooth, and are part of the program:
 
 - **The bar:** islands for apps, date and weather, memory, processor, disks, network and more. Drag them into any order. It can stay,
   hide, or only hide while a window reaches it, on one screen or all of them.
+- **App icons** with the badges programs give them, previews of their windows even when minimised, and room to drag a file over one to bring its window up.
 - **Start and search** with the Windows key: apps, settings, files, sums, and shortcuts like `timer 10`.
 - **What you copied** with <kbd>Win</kbd>+<kbd>V</kbd>, pictures included, and screenshots that wait in the island to be dragged into a chat.
 - **Alt+Tab** with live windows: type to filter, press a number to jump.
@@ -149,6 +157,7 @@ No telemetry and no account. These leave your computer, and all but the first on
 |---|---|
 | New versions | a question to GitHub a few times a day; can be switched off under *Settings → About* |
 | Spotify | which song is playing, what comes next, its cover, whether you like it, and your playlists, from and to your own account |
+| Lyrics | title, artist and length of the song, to [lrclib.net](https://lrclib.net); not for what a browser plays |
 | Weather | the town you typed, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page |
 | Calendars, AI plan limits | the addresses you add |
@@ -161,6 +170,9 @@ These stay on it:
   entries of downloads that are under way are read. This too has a switch.
 - **The Spotify sign-in** is stored encrypted for your Windows account. The program never sees your password.
 - **AirPods** announce their charge over Bluetooth, and the program listens while they are connected.
+- **What you copy** is kept in a list that is encrypted for your Windows account; pictures are ordinary files. What a password manager copies is never kept, and
+  what looks like a password is left out too. That is a guess, and can miss one.
+- **The microphone** is never listened to. Windows says which programs use it.
 - **Login codes** are found in notifications on your computer and are not written to the disk unless you pin one.
 
 ## Known limits
@@ -187,7 +199,8 @@ who built the shell this stands on: the bar, Start, Alt+Tab, the clipboard, the 
 If you want a calm, finished-looking taskbar for Windows 11, start there.
 
 What this fork has added since December 2026: the island with several activities, agents step by step, notifications and the player that grow out of
-the island, the notch, answering agents, downloads and builds, headphones, Spotify, and running as a program of its own beside Smooth. Problems with this version belong
+the island, the notch, answering agents, downloads and builds, headphones, Spotify, lyrics, calls, and running as a program of its own beside Smooth. Badges, minimised previews, dragging onto apps and several fixes were proposed
+for Smooth by others; their names are on the commits. Problems with this version belong
 [here](https://github.com/BlankManifest/DynamicRefract/issues), not with Smooth.
 
 [docs/DESIGN.md](docs/DESIGN.md) explains how it works and why, [CONTRIBUTING.md](CONTRIBUTING.md) how to change it.

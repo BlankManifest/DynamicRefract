@@ -226,6 +226,19 @@ impl App {
                 }
                 self.todos_changed();
             }
+            Act::Live(LiveId::Mic) => {
+                // Do not wait for Windows to say so.
+                self.st.sound.deaf ^= true;
+                let _ = self.to.audio.send(audio::Cmd::Deafen(self.st.sound.deaf));
+                self.dirty |= topic::SOUND;
+            }
+            Act::Join(link) => {
+                if let Some(e) = self.st.next_event() {
+                    self.st.joined = Some((e.start, link.clone()));
+                }
+                self.dirty |= topic::AGENDA;
+                self.act(Act::Url(link), at);
+            }
             Act::Live(id) => {
                 let aside = self.st.bubbles().contains(&id);
                 self.st.lead = Some(id.clone());
@@ -241,7 +254,7 @@ impl App {
                     LiveId::Agent(id) => self.act(Act::Agent(id), at),
                     LiveId::Code => self.act(Act::CopyCode, at),
                     LiveId::Work(id) => self.open_work(&id, at),
-                    LiveId::Media | LiveId::Timer | LiveId::Event => self.act(Act::Toggle(What::Home), at),
+                    LiveId::Media | LiveId::Timer | LiveId::Event | LiveId::Mic => self.act(Act::Toggle(What::Home), at),
                 }
             }
             Act::Like(on) => {

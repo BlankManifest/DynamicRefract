@@ -138,6 +138,11 @@ lie on top without the keyboard. So whoever starts something says so (`App::expe
 not come forward, is brought to the front by us. If the keyboard has moved on in the meantime, nothing happens. If no window comes, the keyboard
 goes back to where it was before Start.
 
+## Lyrics
+
+`core/lyrics.rs` reads LRC files, from lrclib.net. It is asked once a song has stayed for a second, and only while the setting is on. `Tick::Line` wakes the
+program for the next line and not before, and only while the bar or the player is to be seen.
+
 ## What was copied
 
 `core/stash.rs` keeps the list, `shell/clips.rs` does everything with it. Pictures are saved the way they were copied, each in a folder
@@ -349,11 +354,21 @@ format that Apple does not document; `core/buds.rs` reads it, after the work of 
 passes on only messages of this kind. Those of strangers are told apart by model, loudness and levels. Pausing the music is left to
 AirPodsDesktop while it is running.
 
+Paired headphones that are not here are told apart from keyboards by the sound outputs Windows remembers for them. That is asked once for each, when
+the list of paired things changes. A click asks the driver to connect, as the sound settings do. After ten seconds without an answer the pill says so.
+
 ## Several things at once
 
 `core/live.rs` decides who is where. Up to four activities are shown: two in the pill, the others as bubbles beside it. One that waits for the user comes
 first, then the one the user has clicked, then the rest by rank. An activity that has nothing to tell is always a bubble, so it can never push
 something readable out of the pill. What passes by, a message, a code or the volume, has the pill to itself for a few seconds.
+
+The microphone is an exception: while somebody listens, its bubble is always the first beside the pill, and what no longer fits gives way. A click mutes
+every microphone at its endpoint, so it holds for any program. Those muted here are remembered and given back when nobody listens any more or the
+program ends. One that somebody else has muted is left alone.
+
+A call is an event with an address of a known service (`ics::meeting`). It waits for the user from five minutes before to five after, until *Join* is clicked,
+and brings the pill out of a hidden bar around the minute it begins.
 
 An activity grows where it is: `overlay::panel_owner` asks for its place each time, so a bubble turns into its panel just as the pill does.
 

@@ -4,6 +4,7 @@
 //! connected does anybody listen.
 use crate::Post;
 use smooth_core::buds::{Buds, Follow, Heard, APPLE, HEAD};
+use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use windows::core::*;
 use windows::Devices::Bluetooth::Advertisement::*;
@@ -31,6 +32,26 @@ impl Headset {
     pub fn percent(&self) -> Option<u8> {
         self.buds.as_ref().and_then(|b| b.lowest()).or(self.battery)
     }
+}
+
+/// Headphones this computer knows, but that are not connected to it now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known {
+    pub container: u128,
+    pub name: String,
+    pub model: Option<u16>,
+}
+/// In use last comes first, and Apple's before the others.
+fn order(mut all: Vec<Known>, used: &[u128]) -> Vec<Known> {
+    all.sort_by_key(|k| (used.iter().rposition(|u| *u == k.container).map_or(usize::MAX, |i| used.len() - i), k.model.is_none()));
+    let mut seen = vec![];
+    all.retain(|k| {
+        !seen.contains(&k.container) && {
+            seen.push(k.container);
+            true
+        }
+    });
+    all
 }
 
 pub enum Cmd {
@@ -198,8 +219,8 @@ pub fn connect(container: u128, on: bool) -> Result<()> {
     done
 }
 
-/// `post` hears first of all what is connected already, even if that is nothing.
-pub fn start(post: Post<Option<Headset>>) -> Sender<Cmd> {
+/// `post` hears first of all what is connected already, even if that is nothing. `away` hears of those that are not.
+pub fn start(post: Post<Option<Headset>>, away: Post<Vec<Known>>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     let own = tx.clone();
     crate::util::thread("headphones", move || {
@@ -208,8 +229,12 @@ pub fn start(post: Post<Option<Headset>>) -> Sender<Cmd> {
         let mut now: Option<Headset> = None;
         let mut ear: Option<(Ear, Follow)> = None;
         let mut listed = false;
+        // Finding out what something is takes a while, and does not change.
+        let mut models: HashMap<u128, Option<u16>> = HashMap::new();
+        let (mut used, mut told): (Vec<u128>, Vec<Known>) = (vec![], vec![]);
         while let Ok(c) = rx.recv() {
             let before = now.clone();
+            let others = matches!(c, Cmd::Paired(..) | Cmd::Unpaired(_) | Cmd::Listed);
             match c {
                 Cmd::Paired(id, name, on, container) => {
                     let i = paired.iter().position(|p| p.id == id).unwrap_or_else(|| {
@@ -267,7 +292,40 @@ pub fn start(post: Post<Option<Headset>>) -> Sender<Cmd> {
             if listed && now != before {
                 post(now.clone());
             }
+            if let Some(n) = &now {
+                used.retain(|u| *u != n.container);
+                used.push(n.container);
+            }
+            if listed && others {
+                let mut list = vec![];
+                for p in paired.iter().filter(|p| !p.on && !paired.iter().any(|q| q.on && q.container == p.container)) {
+                    if !models.contains_key(&p.container) && is_headset(p.container) {
+                        models.insert(p.container, facts(p.container).0);
+                    }
+                    if let Some(model) = models.get(&p.container) {
+                        list.push(Known { container: p.container, name: p.name.clone(), model: *model });
+                    }
+                }
+                let list = order(list, &used);
+                if list != told {
+                    told.clone_from(&list);
+                    away(list);
+                }
+            }
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_last_in_use_comes_first() {
+        let k = |container, model| Known { container, name: String::new(), model };
+        let all = vec![k(1, None), k(2, Some(0x2024)), k(3, None), k(2, Some(0x2024))];
+        let ids = |used: &[u128]| order(all.clone(), used).iter().map(|k| k.container).collect::<Vec<_>>();
+        assert_eq!(ids(&[]), [2, 1, 3]);
+        assert_eq!(ids(&[1, 3]), [3, 1, 2]);
+    }
 }

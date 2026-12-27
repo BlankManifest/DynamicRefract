@@ -87,6 +87,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
             Island::ShowDesktop | Island::Bubble(_) => Some(s.label.clone()),
+            Island::Headphones if to_connect(st).is_some() => Some(s.label.clone()),
             _ => None,
         };
     }
@@ -151,7 +152,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Headphones => Some((super::buds::words(on_the_bar(st)?), Act::Toggle(What::Buds))),
+        Island::Headphones => Some(match to_connect(st) {
+            Some(k) => (tr("Connect {}").replace("{}", &k.name), Act::Headset(k.container, true)),
+            None => (super::buds::words(on_the_bar(st)?), Act::Toggle(What::Buds)),
+        }),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -252,6 +256,12 @@ fn on_the_bar(st: &State) -> Option<&smooth_platform::buds::Headset> {
     st.buds.as_ref().filter(|h| st.cfg.headphones.on_bar && !super::buds::levels(h).is_empty())
 }
 
+/// Headphones that a click would connect.
+fn to_connect(st: &State) -> Option<&smooth_platform::buds::Known> {
+    let h = &st.cfg.headphones;
+    st.headsets.first().filter(|_| h.on_bar && h.away && st.buds.is_none() && st.net.bluetooth == Some(true))
+}
+
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
@@ -286,6 +296,24 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Bubble(k) => return super::live::bubble(f, st, k),
         Island::Headphones => {
+            if let Some(k) = to_connect(st) {
+                use super::buds::Mark;
+                let pair = k.model.is_some_and(|m| !smooth_core::buds::single(m)) && k.model.and_then(smooth_core::buds::look).is_some();
+                f.gap(12.0);
+                if pair {
+                    for m in [Mark::Left, Mark::Right] {
+                        f.add(m.width(), |ui, r| m.draw(ui, k.model, r, c.solid.mix(c.text, 0.72), 0.5));
+                        f.gap(2.0);
+                    }
+                } else {
+                    f.icon(g::HEADPHONES, 16.0, c.dim);
+                }
+                if st.calling == Some(k.container) {
+                    f.gap(7.0);
+                    f.text(tr("One moment…"), 12.5, 400, c.dim);
+                }
+                return f.gap(12.0);
+            }
             let Some(h) = on_the_bar(st) else { return };
             let levels = super::buds::levels(h);
             f.gap(3.0);
@@ -297,7 +325,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(10.0);
                 if let Some(m) = mark {
                     // Opaque, as its parts overlap.
-                    f.add(m.width(), |ui, r| m.draw(ui, h, r, c.solid.mix(c.text, 0.72)));
+                    f.add(m.width(), |ui, r| m.draw(ui, h.model, r, c.solid.mix(c.text, 0.72), 1.0));
                     f.gap(5.0);
                 }
                 let color = if l.percent <= 20 && !l.charging { c.bad } else { c.text };
@@ -333,7 +361,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                if !st.in_use.microphone.is_empty() {
+                if !st.in_use.microphone.is_empty() && !st.heard() {
                     f.icon(g::MIC, 13.0, c.warn);
                     f.gap(7.0);
                 }
@@ -828,6 +856,14 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
             f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
+            if let Some(link) = st.next_event().and_then(|e| Some(e.door(st.now)?.to_string())) {
+                f.gap(12.0);
+                let r = super::live::join(f);
+                if let Some(ui) = &mut f.ui {
+                    ui.spot(r, tr("Join"), 14.0, Act::Join(link));
+                }
+                return f.gap(9.0);
+            }
             f.gap(18.0);
         }
     }

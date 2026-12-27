@@ -101,7 +101,12 @@ pub fn words(st: &State, id: &LiveId) -> String {
             let speed = if w.speed > 0 && w.over.is_none() { format!(" · {}{}", bytes(w.speed), tr("/s")) } else { String::new() };
             format!("{title}: {sub}{speed}")
         }),
-        LiveId::Event => st.next_event().map_or(String::new(), |(start, title)| format!("{title}, {}", until(st, start))),
+        LiveId::Event => st.next_event().map_or(String::new(), |e| format!("{}, {}", e.title, until(st, e.start))),
+        LiveId::Mic => {
+            let who: Vec<_> = st.in_use.microphone.iter().map(|m| st.app_name(m)).collect();
+            let what = if st.sound.deaf { tr("Click to be heard again") } else { tr("Click to mute") };
+            format!("{} · {what}", tr("{} is listening").replace("{}", &who.join(", ")))
+        }
         LiveId::Code => st.code.as_ref().map_or(String::new(), |c| format!("{}: {}", tr("Copy"), spaced(&c.digits))),
     }
 }
@@ -109,7 +114,7 @@ pub fn words(st: &State, id: &LiveId) -> String {
 /// One of two in the pill.
 pub fn segment(f: &mut Flow, st: &State, id: &LiveId) {
     let (c, from) = (f.c, f.x);
-    let mut wave = None;
+    let (mut wave, mut door) = (None, None);
     let two = |f: &mut Flow, a: &str, b: &str, col: Color| {
         let w = f.sh.measure(a, 13.0, 600, None).0.max(f.sh.measure(b, 11.5, 400, None).0).ceil() + 2.0;
         f.add(w.clamp(48.0, 156.0), |ui, r| {
@@ -151,13 +156,17 @@ pub fn segment(f: &mut Flow, st: &State, id: &LiveId) {
             two(f, &title, &sub, c.dim);
         }
         LiveId::Event => {
-            let Some((start, title)) = st.next_event() else { return };
+            let Some(e) = st.next_event() else { return };
             f.gap(4.0);
             f.icon(g::CALENDAR, 16.0, c.accent);
             f.gap(9.0);
-            two(f, title, &until(st, start), c.dim);
+            two(f, e.title, &until(st, e.start), if e.start <= st.now { c.warn } else { c.dim });
+            if let Some(link) = e.door(st.now) {
+                f.gap(10.0);
+                door = Some((join(f), link.to_string()));
+            }
         }
-        LiveId::Code => {}
+        LiveId::Code | LiveId::Mic => {}
     }
     f.gap(14.0);
     let r = rect(from, 0.0, f.x - from, f.h);
@@ -166,7 +175,21 @@ pub fn segment(f: &mut Flow, st: &State, id: &LiveId) {
         if let Some(r) = wave {
             pause(ui, r);
         }
+        if let Some((r, link)) = door {
+            ui.spot(r, tr("Join"), 14.0, Act::Join(link));
+        }
     }
+}
+/// The look of the button that leads to a call. What it does goes on top of everything else.
+pub fn join(f: &mut Flow) -> Rect {
+    let c = f.c;
+    let w = f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 28.0;
+    let r = rect(f.x, f.h / 2.0 - 14.0, w, 28.0);
+    f.add(w, |ui, _| {
+        ui.p.fill(r, 14.0, c.accent);
+        ui.center(tr("Join"), r, 13.0, 600, c.on_accent);
+    });
+    r
 }
 /// The dancing lines stop and start the music.
 pub fn pause(ui: &mut Ui, r: Rect) {
@@ -217,6 +240,11 @@ pub fn bubble(f: &mut Flow, st: &State, k: u8) {
         Some(LiveId::Work(id)) => {
             let Some(w) = st.work(id) else { return };
             progress(ui, w, r, 15.0);
+        }
+        Some(LiveId::Mic) => {
+            let (sign, col) = if st.sound.deaf { (g::MIC_OFF, c.bad) } else { (g::MIC, c.warn) };
+            ui.p.fill(r.center(32.0, 32.0), 16.0, col.alpha(0.18));
+            ui.p.icon(sign, r, 16.0, col);
         }
         Some(LiveId::Event) => ui.p.icon(g::CALENDAR, r, 17.0, c.accent),
         Some(LiveId::Code) => ui.p.icon(g::KEY, r, 16.0, c.accent),
