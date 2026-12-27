@@ -116,7 +116,7 @@ fn cover(ui: &mut Ui, r: Rect, round: f32) {
     let st = ui.st;
     match (&st.cover, &st.track) {
         (Some(k), _) => ui.p.image(&k.1, r, round, 1.0),
-        (None, Some(t)) => ui.picture(&IconRef::App(t.app.clone()), r),
+        (None, Some(t)) => ui.picture(&super::home::player_icon(st, &t.app), r),
         _ => {}
     }
 }

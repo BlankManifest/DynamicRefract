@@ -94,6 +94,8 @@ pub struct Playing {
     pub uri: String,
     pub title: String,
     pub from: From,
+    /// Where its picture is, for when Windows has none.
+    pub cover: Option<String>,
 }
 fn is_id(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric())
@@ -111,7 +113,11 @@ pub fn playing(json: &str) -> Option<Playing> {
         Some("collection") => From::Liked,
         _ => From::Elsewhere,
     };
-    Some(Playing { uri: uri.into(), title: v["item"]["name"].as_str().unwrap_or("").into(), from })
+    // The smallest that is still sharp in the player.
+    let images = v["item"]["album"]["images"].as_array().into_iter().flatten();
+    let cover = images.filter(|i| i["width"].as_u64().is_some_and(|w| w >= 300)).min_by_key(|i| i["width"].as_u64()).and_then(|i| i["url"].as_str());
+    let cover = cover.filter(|u| u.starts_with("https://i.scdn.co/")).map(Into::into);
+    Some(Playing { uri: uri.into(), title: v["item"]["name"].as_str().unwrap_or("").into(), from, cover })
 }
 pub fn playlist(json: &str) -> Option<String> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -155,6 +161,11 @@ mod tests {
         assert_eq!(p(r#"{"type":"playlist","uri":"spotify:playlist:a/../b"}"#), Some(From::Elsewhere));
         assert_eq!(p("null"), Some(From::Elsewhere));
         assert_eq!(playing(r#"{"item":{"uri":"spotify:local:a:b"}}"#), None);
+        let art = |host: &str| {
+            let i = |w: u32| format!(r#"{{"width":{w},"url":"https://{host}/{w}"}}"#);
+            playing(&format!(r#"{{"item":{{"uri":"spotify:track:7a","name":"Song","album":{{"images":[{},{},{}]}}}}}}"#, i(640), i(300), i(64))).unwrap().cover
+        };
+        assert_eq!((art("i.scdn.co").as_deref(), art("example.com")), (Some("https://i.scdn.co/300"), None));
         assert_eq!((liked("[true]"), liked("[]"), liked("{}")), (Some(true), None, None));
         assert_eq!((playlist(r#"{"name":" Evening "}"#).as_deref(), playlist("{}")), (Some("Evening"), None));
     }

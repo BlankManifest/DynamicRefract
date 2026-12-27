@@ -287,7 +287,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Headphones => {
             let Some(h) = on_the_bar(st) else { return };
             let levels = super::buds::levels(h);
-            f.gap(4.0);
+            f.gap(3.0);
             if levels.iter().all(|l| l.0.is_none()) {
                 f.gap(8.0);
                 f.icon(g::HEADPHONES, 14.0, c.dim);
@@ -296,7 +296,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(10.0);
                 if let Some(m) = mark {
                     // Opaque, as its parts overlap.
-                    f.add(m.width(), |ui, r| m.draw(ui, r, c.solid.mix(c.text, 0.72)));
+                    f.add(m.width(), |ui, r| m.draw(ui, h, r, c.solid.mix(c.text, 0.72)));
                     f.gap(5.0);
                 }
                 let color = if l.percent <= 20 && !l.charging { c.bad } else { c.text };
@@ -635,7 +635,7 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
+                    None => ui.picture(&super::home::player_icon(st, &t.app), r),
                 }
             });
             f.gap(10.0);

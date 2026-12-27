@@ -128,6 +128,13 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
+/// The icon of a player, which calls itself by its file more often than by its app.
+pub fn player_icon(st: &State, app: &str) -> IconRef {
+    IconRef::App(match player_target(st, app) {
+        Some(Act::Launch(id) | Act::App(id)) => id,
+        _ => app.into(),
+    })
+}
 fn player_target(st: &State, source: &str) -> Option<Act> {
     if source.is_empty() {
         return None;
@@ -164,7 +171,7 @@ fn media(ui: &mut Ui, r: Rect, full: bool) {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
         None => {
             ui.p.fill(cover, 13.0, c.track);
-            ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
+            ui.picture(&player_icon(st, &t.app), cover.center(44.0, 44.0));
         }
     }
     if let Some(act) = &open {

@@ -9,6 +9,14 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// Headphones and their parts, by the names in `res/pods`.
+pub const PODS: &str = "pods:";
+macro_rules! pods {
+    ($($n:literal)*) => { [$(($n, include_bytes!(concat!("../res/pods/", $n, ".png")) as &[u8])),*] };
+}
+/// From AirPodsDesktop (GPL-3.0).
+const PICTURES: [(&str, &[u8]); 19] = pods!("2-l" "2-r" "2-c" "3-l" "3-r" "3-c" "4-l" "4-r" "4-c" "pro-l" "pro-r" "pro-c" "pro2-l" "pro2-r" "pro2-c" "pro3-l" "pro3-r" "pro3-c" "max");
+
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
@@ -19,6 +27,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(BIG) {
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
+    }
+    if let Some(p) = key.strip_prefix(PODS) {
+        return image::decode(PICTURES.iter().find(|n| n.0 == p)?.1, 128).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

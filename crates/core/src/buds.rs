@@ -75,6 +75,20 @@ pub fn name(model: u16) -> Option<&'static str> {
     })
 }
 
+/// Which pictures show this model best.
+pub fn look(model: u16) -> Option<&'static str> {
+    Some(match model {
+        0x2002 | 0x200F => "2",
+        0x2013 => "3",
+        0x2019 | 0x201B => "4",
+        0x200E => "pro",
+        0x2014 | 0x2024 => "pro2",
+        0x2027 => "pro3",
+        0x200A | 0x201F | 0x202D => "max",
+        _ => return None,
+    })
+}
+
 /// Weaker than this, and it is somebody else's.
 const NEAR: i16 = -80;
 /// So much louder, and it is more likely the right one.

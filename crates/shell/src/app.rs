@@ -975,6 +975,8 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
+                let title = |t: &Option<media::Track>| t.as_ref().map(|t| t.title.clone());
+                let other = title(&t) != title(&st.track);
                 let new = t.as_ref().and_then(|t| t.cover.clone());
                 match new {
                     Some(p) => {
@@ -983,10 +985,10 @@ impl App {
                             st.cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
                         }
                     }
-                    None => st.cover = None,
+                    // One that has come from Spotify stays for as long as the song.
+                    None if other => st.cover = None,
+                    None => {}
                 }
-                let title = |t: &Option<media::Track>| t.as_ref().map(|t| t.title.clone());
-                let other = title(&t) != title(&st.track);
                 st.track = t;
                 if other {
                     self.ask_spotify();
@@ -1213,7 +1215,19 @@ impl App {
                 if on {
                     self.ask_spotify();
                 }
+                if self.st.cover.is_none() {
+                    if let Some(url) = self.st.song().and_then(|s| s.cover.clone()) {
+                        jobs::art(&self.link, url);
+                    }
+                }
                 self.dirty |= topic::MEDIA | topic::VIEW;
+            }
+            Msg::Art(url, p) => {
+                if st.cover.is_none() && st.song().is_some_and(|s| s.cover.as_ref() == Some(&url)) {
+                    let tint = smooth_core::color::accent(&p.rgba());
+                    st.cover = Some((std::sync::Arc::new(p.clone()), Bitmap::new(p.w, p.h, p.bgra), tint));
+                    self.dirty |= topic::MEDIA;
+                }
             }
             Msg::Agents(now) => {
                 if now != st.agents {

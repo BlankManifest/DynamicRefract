@@ -85,6 +85,25 @@ fn main() {
                 let _tx = media::start(show("track"), show("players"));
                 wait(900);
             }
+            // Ten minutes of how long covers take, without what is played.
+            "covers" => {
+                let last = std::sync::Mutex::new((String::new(), Instant::now(), false));
+                let _tx = media::start(
+                    std::sync::Arc::new(move |t: Option<media::Track>| {
+                        let (Some(t), mut l) = (t, last.lock().unwrap()) else { return };
+                        if l.0 != t.title {
+                            *l = (t.title.clone(), Instant::now(), false);
+                            println!("song {}, cover {}", t.app, t.cover.is_some());
+                        }
+                        if t.cover.is_some() && !l.2 {
+                            l.2 = true;
+                            println!("  cover after {:?}", l.1.elapsed());
+                        }
+                    }),
+                    show("players"),
+                );
+                wait(600_000);
+            }
             "net" => {
                 let tx = net::start(show("net"));
                 let _ = tx.send(net::Cmd::Scan);

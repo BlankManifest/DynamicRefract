@@ -47,6 +47,9 @@ changes, because none of them has a size of its own.
 Three backdrops: *live* (blurred windows behind, from the host backdrop brush), *wallpaper* (a blurred picture painted once, the
 cheapest that still looks like glass) and *solid* (also used when Windows is told to show no transparency).
 
+How clear glass can be is limited by what has to be read on it. `color::frost` therefore bends the brightness of what is behind: under a dark glass
+nothing is ever bright, under a light one nothing ever dark, and a test holds the contrast. The tint on top can then be as faint as one likes.
+
 The live backdrop shows what is behind the *window*, never the glass below in the same window. So a menu, which opens over panels, has a second
 blur between backdrop and tint that takes care of those (`Glass::over`).
 

@@ -127,7 +127,7 @@ No telemetry and no account. These leave your computer, and all but the first on
 | | |
 |---|---|
 | New versions | a question to GitHub a few times a day; can be switched off under *Settings → About* |
-| Spotify | which song is playing and whether you like it, from and to your own account |
+| Spotify | which song is playing, its cover, and whether you like it, from and to your own account |
 | Weather | the town you typed, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page |
 | Calendars, AI plan limits | the addresses you add |
@@ -143,6 +143,8 @@ These stay on it:
 ## Known limits
 
 - Windows gives virtual desktops, Win+Tab, night light and casting no public interface, so those stay with Windows.
+- On some PCs Windows shows plain black where live glass should show what is behind it. *Settings → Appearance → Background → Wallpaper* looks
+  the same over the desktop, and costs less.
 - While a program that runs as administrator is in front, the Windows key and Alt+Tab behave as usual.
 - Ordinary chats in the Claude app cannot be seen, only Claude Code, in a terminal or in the app.
 - Touch screens and ARM64 have not been tried.
@@ -169,6 +171,7 @@ Those two and the names in the code still say *Smooth* in many places, so that i
 ## Licence
 
 [GNU GPL, version 3](LICENSE), like Smooth. The crates `motion`, `shapes` and `compose` are also available under MIT or Apache 2.0.
+The pictures of AirPods are from [AirPodsDesktop](https://github.com/SpriteOvO/AirPodsDesktop) (GPL-3.0), which also showed how to read their charge.
 Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
 Not affiliated with Microsoft, Apple, Spotify, Anthropic or T3 Code. The names belong to their owners. The pictures on this page are drawn by the

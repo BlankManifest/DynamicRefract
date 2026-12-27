@@ -1,7 +1,7 @@
 //! Headphones in the pill, grown: each part with what is left in it.
 use crate::state::*;
 use crate::ui::{g, Kind, Ui};
-use smooth_core::buds::{name, single, Level};
+use smooth_core::buds::{look, name, single, Level};
 use smooth_core::color::Color;
 use smooth_core::i18n::{percent, tr};
 use smooth_core::{rect, Rect};
@@ -30,13 +30,23 @@ pub enum Mark {
 impl Mark {
     pub fn width(self) -> f32 {
         if self == Mark::Case {
-            17.0
+            23.0
         } else {
-            9.0
+            14.0
         }
     }
-    pub fn draw(self, ui: &Ui, r: Rect, col: Color) {
+    /// A picture of the very model, or a drawing for others.
+    pub fn draw(self, ui: &Ui, h: &Headset, r: Rect, col: Color) {
         let p = &ui.p;
+        let side = match self {
+            Mark::Left => "l",
+            Mark::Right => "r",
+            Mark::Case => "c",
+        };
+        let picture = h.model.and_then(look).and_then(|m| ui.st.icon(&format!("{}{m}-{side}", crate::icons::PODS)));
+        if let Some(b) = picture {
+            return p.image_fit(&b, r.center(r.w, if self == Mark::Case { 17.0 } else { 20.0 }), 1.0);
+        }
         if self == Mark::Case {
             let q = r.center(16.0, 12.5);
             p.stroke(q, 4.2, 1.4, col);
@@ -81,7 +91,17 @@ pub fn draw(ui: &mut Ui) {
     let mut head = a.cut_top(44.0);
     let face = head.cut_left(44.0);
     ui.p.circle(face.cx(), face.cy(), 22.0, c.accent.alpha(0.24));
-    ui.p.icon(g::HEADPHONES, face, 20.0, c.accent);
+    let picture = |part: &str| h.model.and_then(look).and_then(|m| ui.st.icon(&format!("{}{m}{part}", crate::icons::PODS)));
+    match (picture("-l"), picture("-r")) {
+        (Some(a), Some(b)) => {
+            ui.p.image_fit(&a, rect(face.x + 6.0, face.y + 9.0, 16.0, 26.0), 1.0);
+            ui.p.image_fit(&b, rect(face.x + 22.0, face.y + 9.0, 16.0, 26.0), 1.0);
+        }
+        _ => match h.model.filter(|m| look(*m) == Some("max")).and_then(|_| picture("")) {
+            Some(b) => ui.p.image_fit(&b, face.center(30.0, 32.0), 1.0),
+            None => ui.p.icon(g::HEADPHONES, face, 20.0, c.accent),
+        },
+    }
     head.cut_left(13.0);
     ui.text(&h.name, rect(head.x, head.y + 2.0, head.w, 22.0), 15.0, 600, c.text);
     let kind = h.model.and_then(name).filter(|n| *n != h.name);

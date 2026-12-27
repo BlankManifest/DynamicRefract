@@ -118,6 +118,30 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+/// What clear glass makes of the things behind it: how much their colours are lifted, and `scale`, `power`, `add` for their brightness.
+/// Clear glass has little tint to rely on. So what is behind a dark one is never bright, and behind a light one never dark, while the rest of
+/// it keeps its differences. That is what keeps words readable over anything.
+pub fn frost(dark: bool) -> (f32, [f32; 3]) {
+    if dark {
+        (1.8, [0.41, 0.6, 0.058])
+    } else {
+        (1.5, [0.5, 1.2, 0.5])
+    }
+}
+/// The same for the pixels of a picture.
+pub fn frosted(bgra: &[u8], dark: bool) -> Vec<u8> {
+    let (lift, [scale, power, add]) = frost(dark);
+    let mut out = bgra.to_vec();
+    for p in out.as_chunks_mut::<4>().0 {
+        let c = [p[0], p[1], p[2]].map(|v| v as f32 / 255.0);
+        let grey = 0.114 * c[0] + 0.587 * c[1] + 0.299 * c[2];
+        for (to, v) in p.iter_mut().zip(c) {
+            *to = ((add + scale * (grey + (v - grey) * lift).clamp(0.0, 1.0).powf(power)) * 255.0).round() as u8;
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -148,7 +172,7 @@ pub struct Palette {
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
-        let strength = strength.clamp(0.3, 0.95);
+        let strength = strength.clamp(0.05, 0.95);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
             let base = Color::from_hsl(h, 0.16, 0.075);
@@ -168,7 +192,8 @@ impl Palette {
                 on_accent,
                 tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
                 solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                // The clearer the glass, the more its edge has to show where it is.
+                rim: Color::WHITE.alpha(0.16 + 0.16 * (0.62 - strength).max(0.0)),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
@@ -208,6 +233,18 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn glass_never_gets_in_the_way_of_words() {
+        for dark in [true, false] {
+            let p = Palette::new(dark, rgb(0x7aa2f7), 0.05);
+            for behind in [0x000000, 0xffffff, 0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff] {
+                let c = rgb(behind);
+                let px = frosted(&[c.b, c.g, c.r].map(|v| (v * 255.0) as u8).into_iter().chain([255]).collect::<Vec<_>>(), dark);
+                let glass = Color { r: px[2] as f32 / 255.0, g: px[1] as f32 / 255.0, b: px[0] as f32 / 255.0, a: 1.0 };
+                assert!(px[3] == 255 && glass.contrast(p.text) >= 4.0, "{behind:06x} dark={dark}: {}", glass.contrast(p.text));
+            }
+        }
+    }
     #[test]
     fn hsl_round_trip() {
         for c in [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689] {

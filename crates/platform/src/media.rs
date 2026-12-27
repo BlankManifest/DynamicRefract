@@ -365,8 +365,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 post(now);
             }
             // A picture can be late, or fail to be read, and nobody tells when it is there.
-            let bare = tries < 3 && song.2.is_none() && !song.0.is_empty();
-            cmd = match if bare { rx.recv_timeout(Duration::from_secs(2)) } else { rx.recv().map_err(Into::into) } {
+            let bare = tries < 6 && song.2.is_none() && !song.0.is_empty();
+            cmd = match if bare { rx.recv_timeout(Duration::from_millis(250 << tries)) } else { rx.recv().map_err(Into::into) } {
                 Ok(c) => c,
                 Err(RecvTimeoutError::Timeout) => {
                     tries += 1;

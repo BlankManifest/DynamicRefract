@@ -65,6 +65,8 @@ pub enum Msg {
     /// The threads of T3 Code and the sessions of Claude, if they could be read.
     Agents(Option<Vec<Agent>>),
     Spotify(os::spotify::Spotify),
+    /// The picture of a song from Spotify, and its address.
+    Art(String, Pixels),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
@@ -515,6 +517,16 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     })
 }
 
+/// The picture of a song that Windows has none of.
+pub fn art(link: &Link, url: String) {
+    let link = link.clone();
+    thread("art", move || {
+        if let Some(p) = os::web::fetch(&url, 4 << 20, |_| {}).ok().and_then(|b| os::image::decode(&b, 400).ok()) {
+            link.send(Msg::Art(url, p));
+        }
+    });
+}
+
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
 pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
     let link = link.clone();
@@ -525,7 +537,8 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
             .into_iter()
             .map(|(id, x, y, w, h)| {
                 let mut p = os::wallpaper::pixels(&os::wallpaper::current(x + w / 2, y + h / 2), (w / 8).max(1) as u32, (h / 8).max(1) as u32);
-                p.blur(9);
+                // Enough to be frosted, little enough to tell what is where.
+                p.blur(5);
                 (id, p)
             })
             .collect();

@@ -43,11 +43,12 @@ pub struct Song {
     pub from: From,
     /// The name of the playlist. Spotify keeps those it makes itself to itself.
     pub list: Option<String>,
+    pub cover: Option<String>,
     uri: String,
 }
 impl Song {
     pub fn sample(title: &str, list: &str) -> Song {
-        Song { title: title.into(), liked: Some(true), from: From::Playlist(String::new()), list: Some(list.into()), uri: String::new() }
+        Song { title: title.into(), liked: Some(true), from: From::Playlist(String::new()), list: Some(list.into()), cover: None, uri: String::new() }
     }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -168,7 +169,7 @@ impl Worker {
             _ => None,
         };
         let liked = self.ask("GET", &format!("{API}/library/contains?uris={}", smooth_core::search::encode(&p.uri)))?.as_deref().and_then(liked);
-        self.out = Spotify { access: Access::On, song: Some(Song { title: p.title, liked, from: p.from, list, uri: p.uri }) };
+        self.out = Spotify { access: Access::On, song: Some(Song { title: p.title, liked, from: p.from, list, cover: p.cover, uri: p.uri }) };
         self.tell();
         Ok(true)
     }
