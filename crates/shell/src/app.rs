@@ -656,7 +656,10 @@ impl App {
             }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.lingers() {
+                    // Nothing tells when the pointer moves on from here, as it is not on our glass.
+                    self.after(Tick::Unhover, 120);
+                } else if self.soft {
                     self.close(false);
                 }
             }
@@ -1820,6 +1823,16 @@ impl App {
                 }
             }
         }
+    }
+    /// Whether the pointer is still where the panel that opened by itself is, or where it was when that opened.
+    fn lingers(&self) -> bool {
+        let Some(p) = &self.shown.panel else { return false };
+        let Some(s) = self.screen(p.monitor) else { return false };
+        let slot = crate::overlay::panel_owner(&self.st, &p.what).filter(|i| s.surface(Slot::Bar(*i)).is_some_and(|f| f.what == p.what)).map_or(Slot::Pop, Slot::Bar);
+        let (sx, sy) = self.pointer();
+        let (x, y) = s.desktop_point(sx, sy);
+        let edge = self.st.cfg.bar.edge;
+        crate::layout::holds(p.from, 0.0, edge, x, y) || s.surface(slot).is_some_and(|f| crate::layout::holds(f.rect, 10.0, edge, x, y))
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {

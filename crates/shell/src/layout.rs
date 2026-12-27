@@ -82,6 +82,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// Whether a point is on something or at most `slack` beside it. The gap to the edge of the screen belongs to what stands there.
+pub fn holds(r: Rect, slack: f32, edge: Edge, x: f32, y: f32) -> bool {
+    let gap = MARGIN + bar::PILL_H - bar::H + 1.0;
+    let (up, down) = if edge == Edge::Bottom { (slack, slack.max(gap)) } else { (slack.max(gap), slack) };
+    x >= r.x - slack && x <= r.right() + slack && y >= r.y - up && y <= r.bottom() + down
+}
+
 /// Keep the whole row clear, even when a notification makes the pill taller.
 pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let gap = if st.cfg.bar.magnify { 16.0 } else { 10.0 };
@@ -123,6 +130,17 @@ mod tests {
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
+    }
+    #[test]
+    fn the_rim_of_a_card_belongs_to_it() {
+        // A card at the bottom of a screen that is 600 high.
+        let r = rect(100.0, 400.0, 400.0, 600.0 - MARGIN - 400.0);
+        let on = |x, y| holds(r, 10.0, Edge::Bottom, x, y);
+        assert!(on(300.0, 500.0) && on(100.0, 400.0) && on(91.0, 391.0));
+        assert!(on(300.0, 599.9), "down to the edge of the screen");
+        assert!(!on(300.0, 380.0) && !on(80.0, 500.0) && !on(515.0, 500.0));
+        let top = rect(100.0, MARGIN, 400.0, 200.0);
+        assert!(holds(top, 0.0, Edge::Top, 300.0, 0.0) && !holds(top, 0.0, Edge::Top, 300.0, 209.0));
     }
     #[test]
     fn tray_only_takes_space_for_visible_pins() {
