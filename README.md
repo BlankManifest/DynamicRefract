@@ -1,3 +1,4 @@
+<p align="center"><img src="docs/images/logo.png" width="112" alt=""></p>
 <h1 align="center">DynamicRefract</h1>
 <p align="center">A Windows 11 taskbar with a dynamic island in the middle.</p>
 
@@ -10,8 +11,8 @@ agents working for you all share the middle of the taskbar, and none of them nee
 It takes the place of the Windows taskbar and is one native program written in Rust. It is built on
 [Smooth](https://github.com/fursonek/smooth), see [where it comes from](#where-it-comes-from).
 
-> **State: early, and made for one person's desk.** It is in daily use on one PC. There are no downloads yet, so you
-> [build it yourself](#getting-it). `--try` runs it beside the normal taskbar and changes nothing.
+> **State: early, and made for one person's desk.** It is in daily use on one PC, so expect rough edges on others and please
+> [report them](https://github.com/BlankManifest/DynamicRefract/issues). [Download it here](#getting-it); the Windows taskbar comes back whenever you quit.
 
 ## The island
 
@@ -84,15 +85,14 @@ Each of them can be handed back to Windows under *Settings → Shortcuts*.
 
 ## Getting it
 
-You need Windows 11 on x64, [Rust](https://rustup.rs), and the C++ build tools of Visual Studio.
+1. You need Windows 11 on x64. Download `DynamicRefract.exe` from the [latest release](https://github.com/BlankManifest/DynamicRefract/releases/latest). It is one file, with nothing to install.
+2. Open it. It is not signed, so Windows may say it protected your PC: choose *More info*, then *Run anyway*. If you would rather not, read the code and
+   [build it yourself](#building-it). Each release comes with a checksum and a proof that GitHub built it from this code.
+3. A short welcome asks whether to replace the taskbar and take the Windows key.
 
-```
-git clone https://github.com/BlankManifest/DynamicRefract
-cd DynamicRefract
-cargo build --release -p smooth-shell
-```
+**To go back,** right-click the bar and choose *Quit*. The Windows taskbar is there again. New versions are offered by the island itself.
 
-The program is then `target\release\DynamicRefract.exe`, one file with nothing beside it:
+From a terminal it also knows:
 
 ```
 DynamicRefract.exe --try        beside the Windows taskbar, no keys taken
@@ -101,10 +101,22 @@ DynamicRefract.exe --quit       ends it, and the Windows taskbar is back
 DynamicRefract.exe --restore    brings the Windows taskbar back, if all else fails
 ```
 
-The file is not signed, so Windows may warn about it the first time. Settings live in `%LOCALAPPDATA%\DynamicRefract`.
+Settings live in `%LOCALAPPDATA%\DynamicRefract`.
 
 **If you use Smooth,** you can keep it. Both have their own settings, and DynamicRefract starts with a copy of yours. Starting one takes the
 place of the other, so going back is one double-click.
+
+### Building it
+
+With [Rust](https://rustup.rs) and the C++ build tools of Visual Studio:
+
+```
+git clone https://github.com/BlankManifest/DynamicRefract
+cd DynamicRefract
+cargo build --release -p smooth-shell
+```
+
+The program is then `target\release\DynamicRefract.exe`.
 
 ### Connecting Spotify
 

@@ -1,7 +1,7 @@
-# Changing Smooth
+# Changing DynamicRefract
 
 Start with [docs/DESIGN.md](docs/DESIGN.md); it is short and says which rules must hold.
-Questions about the code are welcome in `#development` on [Discord](https://discord.gg/ypYdthMUR6); bugs and changes belong here on GitHub.
+Questions, bugs and changes belong here on GitHub. What Smooth itself could use as well is better sent to [Smooth](https://github.com/fursonek/smooth).
 
 ## Building
 
@@ -53,15 +53,15 @@ The command names the texts that were cut.
 1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
    Use headings, lists and plain sentences; the program shows nothing else.
 2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
+3. Commit, then `git tag vx.y.z` and `git push origin master vx.y.z`.
 
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
+[The workflow](.github/workflows/release.yml) compares the three, tests, builds and publishes. Every copy offers the new version within six hours,
 so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
 
 ## Reporting a problem
 
-Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If Smooth ended by itself,
-add `%LOCALAPPDATA%\Smooth\crash.txt`.
+Say which build of Windows you have (`winver`), how many screens and at what scaling, and whether it also happens with `--try`. If the program ended by itself,
+add `%LOCALAPPDATA%\DynamicRefract\crash.txt`.
 
 ## Licence
 

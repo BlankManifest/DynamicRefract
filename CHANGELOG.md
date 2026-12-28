@@ -1,7 +1,40 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use DynamicRefract: what they will notice, in plain words.
+
+Versions up to 0.6.0 are those of [Smooth](https://github.com/fursonek/smooth), which this is built on.
+
+## 0.7.0
+
+The first version of DynamicRefract to download. It is Smooth 0.6.0 with a dynamic island in the middle, and a program of its own: both can
+be on the same computer, and settings from Smooth are copied over the first time.
+
+### New
+
+- The island shows two activities at once, and more as bubbles beside it. Rest the pointer on one and it opens where it is.
+- A larger player with the next songs. With Spotify connected also the playlist, a heart for Liked Songs, and adding to a playlist.
+- Scroll over a song to skip it, click the moving lines to pause. Lyrics can be switched on.
+- Coding agents in T3 Code and Claude Code, step by step. Their questions can be answered in the island.
+- Headphones: the charge of AirPods, warnings when it runs low, and connecting with a click.
+- Downloads, copied files, and builds from a terminal, with a word when they are done.
+- Calls from your calendar get a Join button, and a light shows when a program listens to the microphone. One click mutes it.
+- Messages can be read in full, opened or dismissed where they appear.
+- The island can move to the top of the screen, like a notch.
+- Badges on app icons, previews of minimized windows, and dragging a file over an app brings its window up.
+
+### Better
+
+- The list of copied things is encrypted, and what looks like a password is left out of it.
+- Notifications are read without keeping the disk busy.
+- Memory is counted like Task Manager does.
+
+### Fixed
+
+- The Windows key opens the right Start every time.
+- Alt+Tab chooses the right window after a window was closed or minimized.
+- Tray icons that went missing come back.
+- Settings are kept when their file is busy.
 
 ## 0.6.0
 

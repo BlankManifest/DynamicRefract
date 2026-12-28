@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
 
 permissions:
@@ -40,5 +40,5 @@ jobs:
       - run: target\release\DynamicRefract.exe --version
       - uses: actions/upload-artifact@v4
         with:
-          name: smooth-x64
+          name: DynamicRefract-x64
           path: target/release/DynamicRefract.exe

@@ -1,4 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#db2777"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">T</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2=".35" y2="1"><stop stop-color="#2f6f7b"/><stop offset="1" stop-color="#04121d"/></linearGradient>
+    <linearGradient id="bar" gradientUnits="userSpaceOnUse" x1="34" y1="0" x2="224" y2="0"><stop stop-color="#3fe0c8"/><stop offset=".6" stop-color="#9ff5e2"/><stop offset=".72" stop-color="#ffe9c4"/><stop offset="1" stop-color="#ffc98a"/></linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="64" fill="url(#sea)"/>
+  <path fill="url(#bar)" d="M68 94H116A34 34 0 0 1 145.75 111.55A10.57 10.57 0 0 0 164.25 111.55A34 34 0 1 1 164.25 144.45A10.57 10.57 0 0 0 145.75 144.45A34 34 0 0 1 116 162H68A34 34 0 0 1 68 94Z"/>
 </svg>
